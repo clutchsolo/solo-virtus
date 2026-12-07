@@ -285,7 +285,7 @@ def test_setup_reminder_until_configured(page):
     assert "Setup needed" not in page.inner_text("#view")
     go(page, "Settings")
     page.click("button:text-is('Remove')")
-    page.locator("label", has_text="I don't need training phases").locator("input").check()
+    page.locator("label", has_text="Don't warn about dates outside").locator("input").check()
     go(page, "Workout")
     assert "Setup needed" not in page.inner_text("#view")
 
@@ -336,3 +336,126 @@ def test_undo_restore_is_reversible_and_keeps_later_changes(page, tmp_path):
     s = stored(page)
     assert MON not in s["days"] and s["days"][NEXT_MON]["foods"][0]["name"] == "Chicken rice bowl"
     assert page.is_visible("button:text-is('Undo last restore')")
+
+
+# ---- independent review fixes ----
+
+DELAY_IDB = """(() => { const real = indexedDB.open.bind(indexedDB);
+  indexedDB.open = (...a) => { const fake = {};
+    setTimeout(() => { const r = real(...a);
+      r.onupgradeneeded = () => { fake.result = r.result; fake.onupgradeneeded?.() };
+      r.onsuccess = () => { fake.result = r.result; fake.onsuccess?.() };
+      r.onerror = () => { fake.error = r.error; fake.onerror?.() } }, 1500);
+    return fake } })()"""
+BREAK_SAVE = "() => { window._setItem = Storage.prototype.setItem; Storage.prototype.setItem = () => { throw new DOMException('full', 'QuotaExceededError') } }"
+FIX_SAVE = "() => { Storage.prototype.setItem = window._setItem }"
+
+
+def wait_dialog(page, text, timeout=10000):
+    for _ in range(timeout // 100):
+        if any(text in d for d in page.dialogs):
+            return
+        page.wait_for_timeout(100)
+    raise AssertionError(f"no dialog containing {text!r}: {page.dialogs}")
+
+
+def export_json(page):
+    go(page, "Settings")
+    with page.expect_download() as dl:
+        page.click("button:text-is('Export all data')")
+    return json.loads(open(dl.value.path(), encoding="utf-8").read())
+
+
+def test_export_waits_for_photos_to_load(page, tmp_path):
+    upload_photo(page, png(tmp_path / "p.png", 16), 1)
+    page.context.add_init_script(DELAY_IDB)
+    page.reload()
+    assert len(export_json(page)["photos"]) == 1  # clicked while photos were still loading
+
+
+def test_export_warns_when_photos_unavailable(page):
+    page.context.add_init_script("indexedDB.open = () => { throw new Error('blocked') }")
+    seed(page, legacy("data:image/png;base64,AAAA"))
+    data = export_json(page)
+    assert any("will NOT include photos" in d and "only 1 older photo" in d for d in page.dialogs)
+    assert len(data["photos"]) == 1
+
+
+def test_warns_when_date_outside_all_phases(page):
+    go(page, "Settings")
+    page.click("button:text-is('Add phase')")
+    commit(page.locator("input[aria-label='Phase start']"), "2030-01-01")
+    commit(page.locator("input[aria-label='Phase end']"), "2030-01-10")
+    set_date(page, NEXT_MON)
+    go(page, "Today")
+    assert f"{NEXT_MON} is outside all your training phases" in page.inner_text("#view")
+    go(page, "Workout")
+    assert "outside all your training phases" in page.inner_text("#view")
+    assert exercise(page, "Bench press").count() == 1  # prescription logic unchanged
+    set_date(page, MON)
+    assert "outside all your training phases" not in page.inner_text("#view")
+    go(page, "Settings")
+    page.locator("label", has_text="Don't warn about dates outside").locator("input").check()
+    set_date(page, NEXT_MON)
+    go(page, "Workout")
+    assert "Setup needed" not in page.inner_text("#view")
+
+
+def restore_and_wait(page, tmp_path, data, day, name):
+    restore_file(page, tmp_path, data, name)
+    page.wait_for_function(f"!!JSON.parse(localStorage.getItem('{KEY}')).days['{day}']")
+
+
+def test_failed_restore_keeps_records_and_undo_state(page, tmp_path):
+    log_meal(page, MON)                                                       # state A
+    restore_and_wait(page, tmp_path, {"days": {NEXT_MON: {"weight": 151}}}, NEXT_MON, "b1.json")  # state B, undo -> A
+    before = stored(page)
+    page.evaluate(BREAK_SAVE)
+    page.dialogs.clear()
+    restore_file(page, tmp_path, {"days": {"2030-02-04": {"weight": 152}}}, "b2.json")
+    wait_dialog(page, "Restore failed")
+    page.evaluate(FIX_SAVE)
+    assert stored(page) == before
+    page.reload()
+    assert stored(page) == before
+    go(page, "Settings")
+    page.click("button:text-is('Undo last restore')")  # still returns to A, not to B
+    page.wait_for_function(f"!!JSON.parse(localStorage.getItem('{KEY}')).days['{MON}']")
+    assert list(stored(page)["days"]) == [MON]
+
+
+def test_failed_undo_keeps_records_and_undo_state(page, tmp_path):
+    log_meal(page, MON)
+    restore_and_wait(page, tmp_path, {"days": {NEXT_MON: {"weight": 151}}}, NEXT_MON, "b1.json")
+    before = stored(page)
+    page.evaluate(BREAK_SAVE)
+    go(page, "Settings")
+    page.dialogs.clear()
+    page.click("button:text-is('Undo last restore')")
+    wait_dialog(page, "Nothing was changed")
+    page.evaluate(FIX_SAVE)
+    assert stored(page) == before
+    page.reload()
+    go(page, "Settings")
+    page.wait_for_selector("button:text-is('Undo last restore')")  # label unchanged, not "Redo"
+
+
+def put_pending(page, applies_to_current):
+    page.evaluate("""m => store('meta', s => s.put({snapshot: JSON.stringify({days: {}, targets: {}, settings: {phases: []}, photos: []}),
+        appliesTo: m ? hash(localStorage.getItem(KEY)) : 'x', state: 'undo'}, 'pending'))""", applies_to_current)
+
+
+def test_interrupted_restore_is_resolved_on_next_load(page):
+    log_meal(page, MON)
+    # Tab closed after the pending undo copy was written but BEFORE records were saved:
+    put_pending(page, False)
+    page.reload()
+    go(page, "Settings")
+    page.wait_for_timeout(500)
+    assert not page.is_visible("button:text-is('Undo last restore')")
+    assert page.evaluate("store('meta', s => s.get('pending'))") is None
+    # Tab closed AFTER records were saved but before the undo copy was activated:
+    put_pending(page, True)
+    page.reload()
+    go(page, "Settings")
+    page.wait_for_selector("button:text-is('Undo last restore')")
