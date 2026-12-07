@@ -1,6 +1,9 @@
 # Training Program
 
-**Status: transcribed from the current `index.html` (2026-12-07). These are the approved prescriptions until ChatGPT supplies an update and the owner approves it.** Do not change values here or in code without that approval; record proposed changes in the "Proposed changes" section first.
+**Status (2026-12-07):**
+- **V1 baseline.** The tables below are transcribed from `index.html` and are what V1.1 (production) prescribes. They stay unchanged until V2 replaces V1.
+- **V1.2 personalized program.** It was approved on 2026-12-07 (`DECISIONS.md` D8) and is held in **private owner configuration**, not in this public file (D7). It is imported privately into V2; V2 source code ships no owner program.
+- Any change to either program needs owner approval. Record proposals in "Proposed changes" first, without private values.
 
 Format: sets × reps (rest seconds). Default rest 120 s.
 
@@ -16,7 +19,7 @@ Format: sets × reps (rest seconds). Default rest 120 s.
 | Sat | Running / sports — 40–60 min easy run or sports; harder efforts only when recovered | Running / conditioning / sports |
 | Sun | Recovery — rest or gentle mobility | Rest + optional mobility |
 
-Gaps vs spec **[OPEN — ChatGPT]**: no explicit muscle-up progression on Monday (only explosive pull-ups); no mobility protocol for Wed/Sun; Thursday's optional easy run isn't shown in the app.
+V1 gaps that the V1.2 personalized program addresses privately (D8): Wednesday mobility, Thursday's optional easy run, and the Saturday running/sports structure. Muscle-up pathway criteria are still pending (A14, V1.3).
 
 ## Full gym
 
@@ -48,7 +51,9 @@ All home exercises use 120 s rest.
 
 ## Training phases and volume modifiers
 
-Since V1.1, phases are private settings (Settings → Training phases); dates are not in code or public docs. The first phase whose (inclusive) date range contains the day applies; days outside every phase use full gym + full prescription.
+Since V1.1, phases are private settings (Settings → Training phases). Their dates aren't in code or public docs.
+- The first phase whose inclusive date range contains the day applies.
+- Days outside every phase use full gym + full prescription, and V1.1 shows a "Setup needed" warning for them unless the owner opts out.
 
 | Phase setting | Effect |
 |---|---|
@@ -61,6 +66,25 @@ Phase types in the current plan: reduced-volume gym reintroduction → progressi
 
 Per-day overrides: workout override (any session), equipment (gym/home/auto), dumbbells-available checkbox. Recovery flags can also force the reduced rule — see `COACHING_ENGINE.md`.
 
+V1.1 limitation (D1): "Max 3 sets" caps every exercise. Where the private program prescribes fewer sets for some exercises in that phase, the owner follows those counts by hand until V2.
+
+## V1.2 program model (A5, D1, D15)
+
+- **Exercise roles** (editable): Primary, Secondary, Accessory, Power, Skill, Core, Carry, Mobility. Roles describe training purpose only.
+- **Prescriptions** are per exercise per session template: sets, rep range or duration, RIR, rest (range allowed), load guidance, optional flag, equipment condition (e.g. "dumbbells available").
+  - A prescription can carry a **phase-specific override**, so every phase can set individual exercise prescriptions.
+  - Role-based caps are never the only mechanism.
+- **Phases:** inclusive dates (open-ended allowed), equipment profile, default RIR range. Uncovered dates are flagged; there is no silent fallback.
+- **Versions:** a program version is immutable once used. Permanent edits create a new version with an effective date. Each session stores an **immutable prescription snapshot** when it starts.
+- **Substitutions:** temporary substitutions or changes apply to that session only and never alter future programs. Completed records change only through an explicit owner edit (audited).
+- **Duration estimate (A13):** warm-up + working sets × expected set time + prescribed rests + transitions. It is labelled an estimate and rounded.
+- **Unspecified rest** inherits the V1 default of 120 s.
+- **Seeding:** the owner program is imported from a private, git-ignored file. Tests use a synthetic program.
+
+## Pending before M2 (private, ChatGPT review)
+
+- Complete exercise-role mapping and phase-prescription matrix for the personalized program, including exact prescriptions for the initial adaptation phase. Kept in the private folder and **not published**.
+
 ## Proposed changes
 
-_None pending. ChatGPT proposals go here with date, rationale and owner approval status._
+_None pending publicly. The 2026-12-07 personalized changes were approved privately (D8)._

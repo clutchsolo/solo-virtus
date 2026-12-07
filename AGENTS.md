@@ -4,20 +4,37 @@ These rules apply to every AI assistant working on SOLO Virtus (Claude Code, Cha
 
 ## Project in one paragraph
 
-SOLO Virtus is a personal hybrid-athlete app (training, nutrition, recovery, progress) for **one user**. The current production app is the standalone prototype `index.html`, served by GitHub Pages at https://clutchsolo.github.io/solo-virtus/. The permanent React/TypeScript/IndexedDB/Supabase architecture (V1.2) is approved; see `docs/ROADMAP.md` for the release plan (V1.1 stabilization → V1.2 architecture + sync → V1.3 performance → V1.4 nutrition → V2.0 AI).
+SOLO Virtus is a personal hybrid-athlete app (training, nutrition, recovery, progress) for **one user**. Mobile-first, desktop secondary.
+
+The production app is the standalone `index.html` (V1.1, released 2026-12-07), served by GitHub Pages at https://clutchsolo.github.io/solo-virtus/.
+
+V1.2 "Connected Foundation" (React/TypeScript/IndexedDB/Supabase, isolated in `app/`) is planned in approved milestones M0–M7. **Each milestone needs individual owner authorization before implementation.**
+
+Release plan, from `docs/ROADMAP.md`:
+- V1.1 stabilization
+- V1.2 Connected Foundation
+- V1.3 performance and wearables
+- V1.4 nutrition
+- V1.5 connected coaching
+- V2.0 optional AI
 
 ## Where things are documented
 
 | Topic | File |
 |---|---|
-| Requirements (source of truth) | `docs/MASTER_SPEC.md` |
-| Code structure, current + target | `docs/ARCHITECTURE.md` |
-| Data model, current + proposed | `docs/DATABASE_SCHEMA.md` |
-| Workout prescriptions | `docs/TRAINING_PROGRAM.md` |
-| Nutrition targets and meals | `docs/NUTRITION_PROGRAM.md` |
+| Product contract (original, not edited) | `docs/MASTER_SPEC.md` |
+| Approved decisions and amendments (wins over the spec where they differ) | `docs/DECISIONS.md` |
+| Page requirements | `docs/PAGE_SPECIFICATIONS.md` |
+| Code structure, sync, security, deployment | `docs/ARCHITECTURE.md` |
+| Data model, migration, backup format | `docs/DATABASE_SCHEMA.md` |
+| Workout program (public V1 baseline + V2 model) | `docs/TRAINING_PROGRAM.md` |
+| Nutrition rules | `docs/NUTRITION_PROGRAM.md` |
 | Recovery / coaching rules | `docs/COACHING_ENGINE.md` |
 | Visual design | `docs/DESIGN_SYSTEM.md` |
-| Phases and acceptance criteria | `docs/ROADMAP.md` |
+| External services, verification status | `docs/INTEGRATIONS.md` |
+| Requirement → release → tests | `docs/ACCEPTANCE_CRITERIA.md` |
+| Releases and milestones | `docs/ROADMAP.md` |
+| Current milestone proposal | `docs/M1_PROPOSAL.md` |
 | What changed | `docs/CHANGELOG.md` |
 | Current status for the next session | `docs/HANDOFF.md` |
 
@@ -41,6 +58,9 @@ Markers used throughout the docs: **[UNVERIFIED]** = stated or assumed but not c
 8. **No production Supabase configuration** until the owner approves it.
 9. **Secrets**: any future AI API call goes through a backend (e.g. a serverless function); never ship secret keys to the browser. A Supabase *anon* key is public by design and is only safe with row-level security enabled on every table.
 10. **Health framing**: recovery output is rule-based guidance, not a clinically validated measurement. Never escalate training load based on wearable metrics alone. Pain/illness is handled separately and always overrides.
+11. **Private owner configuration stays outside the repo.** This includes the owner profile, the personalized program, meal templates, the hydration target and the personalized mockups. It lives in `private/` or outside the repo folder, all git-ignored, and reaches the app only through private import or settings. Tests use synthetic fixtures only.
+12. **Traceability**: tests and PRs cite requirement IDs (`MASTER_SPEC.md`) and decision IDs (`DECISIONS.md`). New approvals are added to `DECISIONS.md`; never silently rewrite requirements.
+13. **Verify before relying**: check external-service capabilities, limits and terms against official documentation, and label anything unconfirmed **[UNVERIFIED]**. Never fabricate wearable metrics or claim untested results (including physical-device tests the owner hasn't confirmed).
 
 ## End-of-session duty
 

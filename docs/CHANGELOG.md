@@ -2,7 +2,20 @@
 
 ## Unreleased
 
-### V1.1 — stabilization (branch `fix/v1.1-stabilization`)
+### Docs — V1.2 Connected Foundation planning (branch `docs/v1.2-final`, PR pending review)
+- `MASTER_SPEC.md` is now the approved product contract, verbatim and not edited.
+- Added `DECISIONS.md`: register of D1–D20, amendments A1–A14 and open clarifications.
+- Added `PAGE_SPECIFICATIONS.md`, `INTEGRATIONS.md` (verification status of external services), `ACCEPTANCE_CRITERIA.md` and `M1_PROPOSAL.md`.
+- Rewrote `ARCHITECTURE.md`:
+  - lossless commit-ordered sync (`xid8` change feed + watermark), compare-and-set RPC writes, idempotency, full reconciliation;
+  - account-specific offline storage and sign-out security;
+  - private photo opt-in, ZIP backups;
+  - migration namespaces and rollback after cut-over.
+- Rewrote `DATABASE_SCHEMA.md`, `DESIGN_SYSTEM.md`, `ROADMAP.md`, `COACHING_ENGINE.md` and `NUTRITION_PROGRAM.md`.
+- Updated `TRAINING_PROGRAM.md` (V2 program model; the personalized program stays private), `AGENTS.md`, `CLAUDE.md`, `README.md` and `.gitignore`.
+- `V1.2_RECONCILIATION_PLAN.md` kept as a superseded review record, with private details removed.
+
+## V1.1 — stabilization (released 2026-12-07, merge `bca168e`)
 - Progress photos moved from localStorage to IndexedDB with automatic, idempotent migration (fixes all saving failing once photos fill the quota).
 - Persistent storage-failure banner with export; unreadable saved data is never overwritten (raw download offered).
 - Backup restore validates and normalizes all fields, rejects bad files without changes, keeps an undo copy, and merges photos.

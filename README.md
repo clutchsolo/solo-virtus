@@ -8,7 +8,9 @@ A personal hybrid-athlete performance app: workouts, nutrition, recovery check-i
 
 ## Current status
 
-The live app is a single-file prototype (`index.html`). All data stays in your browser's local storage — **export a backup regularly** (Settings → Export all data). Nothing is sent to a server. A phased upgrade is planned; see [`docs/ROADMAP.md`](docs/ROADMAP.md).
+The live app is V1.1, a single-file app (`index.html`). All data stays in your browser (local storage + IndexedDB for photos). **Export a backup regularly** (Settings → Export all data); nothing is sent to a server. On a phone, add it to the Home Screen.
+
+V1.2 "Connected Foundation" (private sync, PWA, new design) is planned in milestones; see [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ## Run locally
 
@@ -23,7 +25,7 @@ then visit http://localhost:8000.
 ## Documentation
 
 - [`AGENTS.md`](AGENTS.md) — rules for AI assistants working on this repo
-- [`docs/MASTER_SPEC.md`](docs/MASTER_SPEC.md) — requirements
+- [`docs/MASTER_SPEC.md`](docs/MASTER_SPEC.md) — product contract; [`docs/DECISIONS.md`](docs/DECISIONS.md) — approved decisions
 - [`docs/HANDOFF.md`](docs/HANDOFF.md) — current progress and next steps
 - Other specs in [`docs/`](docs/)
 

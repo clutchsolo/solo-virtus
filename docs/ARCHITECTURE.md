@@ -1,137 +1,258 @@
 # Architecture
 
-Sections: §1 current prototype · §2 audit · §3 approved stack · §4 V1.2 application structure · §5 sync, offline and auth · §6 deployment, PWA, testing, rollback. Data model details are in `DATABASE_SCHEMA.md`.
+Status labels: **[CURRENT]** = running in production; **[APPROVED]** = approved design (see `DECISIONS.md`); **[PROPOSED]** = design to be proven by the tests of the named milestone; **[UNVERIFIED]** = not yet confirmed.
 
-## 1. Current: standalone prototype (`index.html`)
+Sections:
+- §1 Current production app (V1.1)
+- §2 Audit findings
+- §3 Approved stack
+- §4 V2 application structure
+- §5 Synchronization (lossless)
+- §6 Authentication, offline and sign-out security
+- §7 Private photos
+- §8 Backup and restore
+- §9 PWA, hosting and deployment
+- §10 Migration and rollback
+- §11 Testing
 
-One file: inline CSS + vanilla JS, no dependencies or build. Deployed by GitHub Pages from `main`.
+Data model: `DATABASE_SCHEMA.md`.
+
+## 1. Current production app: V1.1 `index.html` [CURRENT]
+
+One file: inline CSS + vanilla JS, no dependencies or build. GitHub Pages serves `main` (repo root, "deploy from branch"). V1.1 was released 2026-12-07 (merge `bca168e`).
 
 ```
-#date ──► day()        read-only: existing record or a throwaway blank (V1.1)
-          day(1)       creates the record — only called from user actions
+#date ──► day()        read-only: existing record or a throwaway blank
+          day(1)       creates the record — only from user actions
 user action ──► update(fn): fn(day(1)) → save() → render()
-                                       │            │
-            localStorage['soloVirtus1'] (records + settings)    rebuilds #nav/#view for global `tab`
-            IndexedDB 'soloVirtus' (photos, undo copy)  — V1.1
+   localStorage['soloVirtus1']  records + settings (phases, targets, noPhases)
+   IndexedDB 'soloVirtus' v1    photos; meta: pending / preRestore / restoreState / unreadableData
 ```
 
-- `plan()` builds the session from weekday, per-day overrides, the first matching **training phase** in `db.settings.phases` (V1.1), and recovery flags.
-- `save()` failures show a persistent `#warn` banner with an export button; if stored data couldn't be parsed at startup, saving is paused (`blocked`) so the unreadable data is never overwritten.
-- Backup: export merges `db` + IndexedDB photos into the original JSON shape. Restore runs `clean()` (validate + normalize), keeps an undo copy in IndexedDB, merges photos.
-- Tests: `tests/` (pytest + Playwright, drives installed Edge/Chrome).
+- `plan()` combines the weekday, per-day overrides, the first matching phase in `db.settings.phases`, and the recovery flags (recovery-v1).
+- **Storage errors.** `save()` failures show a persistent banner with an export button. If stored data can't be parsed at startup, saving pauses so the unreadable data is never overwritten.
+- **Photo loading.** `photosReady` is the IndexedDB load. Export, photo add/delete and restore all wait for it. If photo storage fails, export says so explicitly.
+- **Restore and undo** use a two-step commit (`swapIn`/`promote`):
+  1. Store the new undo state as `meta.pending`.
+  2. Save the records.
+  3. Promote `pending` to the active undo state.
+  - An interrupted run is resolved on the next load by comparing a hash of the saved records.
+- **Tests:** `tests/` (pytest + Playwright on installed Edge). 38 tests.
 
-## 2. Audit findings
+## 2. Audit findings (V1.0 → V1.1)
 
-Severity **H/M/L**. Status after V1.1 in the last column.
-
-| # | Sev | Finding | V1.1 |
+| # | Sev | Finding | Status |
 |---|---|---|---|
-| A1 | H | Photos stored in localStorage (~5 MB quota); once full, every save fails. | Fixed — photos in IndexedDB |
-| A2 | H | All data in one browser only; eviction / device loss = data loss without a backup. | Mitigated (banner + export); solved by V1.2 sync |
-| A3 | M | Phase dates hard-coded. | Fixed — Settings |
-| A4 | M | Restore accepted malformed/crafted backups (crash, unescaped values). | Fixed — `clean()` |
-| A5 | M | RHR, baseline, sleep score collected but unused; readiness, HRV and sleep counted as independent flags although correlated. | Not changed (prescription) → V1.3 |
-| A6 | M | Viewing a date created empty history records. | Fixed |
-| A7 | L | Cleared date field → "undefined" headings. | Fixed |
-| A8 | L | Sets keyed by exercise name (rename orphans history; gym/home variants share history). | → V1.2 stable IDs |
-| A9 | L | Reduced-volume days hide logged sets beyond set 2. | → V1.2 |
-| A10 | L | Targets accepted 0/empty. | Fixed |
-| A11 | L | Not installable/offline. | → V1.2 |
-| A12 | L | Timer has no sound/vibration. | → V1.3 |
-| A15 | M | **Confirmed crash**: logging a later set before an earlier one stores `null` gaps; on reload, the next session's "Last logged" lookup throws and the Workout tab is blank. | Fixed |
-| A16 | H | If stored JSON is unreadable, the app starts empty and the next save **overwrites** the original data. | Fixed — saving paused + raw download |
-| A17 | M | Personal targets, milestone and phase dates hard-coded in public source. | Removed from current source; still in git history (see HANDOFF) |
+| A1 | H | Photos in localStorage filled the quota; every later save failed | Fixed V1.1 |
+| A2 | H | All data in one browser only | Mitigated (banner + export); solved by V1.2 sync |
+| A3 | M | Phase dates hard-coded | Fixed V1.1 |
+| A4 | M | Restore accepted malformed backups | Fixed V1.1 (`clean()`) |
+| A5 | M | RHR, baseline and sleep score unused; correlated signals counted separately | Unchanged (approved rule) → recovery-v2, V1.3 |
+| A6 | M | Viewing a date created empty records | Fixed V1.1 |
+| A7 | L | Cleared date field → "undefined" | Fixed V1.1 |
+| A8 | L | Sets keyed by exercise name | → V1.2 stable ids |
+| A9 | L | Reduced-volume days hide logged sets beyond set 2 | → V1.2 |
+| A10 | L | Targets accepted 0/empty | Fixed V1.1 |
+| A11 | L | Not installable/offline | → V1.2 |
+| A12 | L | Timer has no sound/vibration | → V1.2 (TR2, where supported) |
+| A15 | M | Crash when a later set was logged before an earlier one | Fixed V1.1 |
+| A16 | H | Unreadable stored data overwritten on next save | Fixed V1.1 |
+| A17 | M | Personal values hard-coded in public source | Removed from source; still in early git history (owner accepted) |
 
-## 3. Approved stack (2026-12-07)
+## 3. Approved stack
 
 | Piece | Choice |
 |---|---|
-| UI | React 18 + TypeScript (strict) + Vite + Tailwind CSS |
-| Routing | Hash router (GitHub Pages has no server rewrites) |
-| Local data | IndexedDB via Dexie |
-| Cloud | Supabase free tier: Auth, Postgres with RLS, private Storage bucket |
-| Hosting | GitHub Pages via GitHub Actions |
-| PWA | `vite-plugin-pwa` (Workbox) |
-| Tests | Vitest (unit/domain), Playwright (e2e), Supabase CLI local stack for RLS tests |
-| Tooling prerequisite | Node.js LTS must be installed on the owner's PC (not present today) |
+| UI | React (current stable major, pinned) + TypeScript strict + Vite + Tailwind CSS |
+| Routing | Hash routing (GitHub Pages has no rewrites) |
+| Local data | IndexedDB via Dexie, account-specific database (§6) |
+| Validation | One schema library (zod; valibot if bundle budget requires) shared by import, restore, coaching proposals and RPC payloads |
+| Cloud | Supabase: Auth (email + password, D5), Postgres with RLS, private Storage. No server code in V1.2; Edge Functions only when a secret is needed (Garmin V1.3, AI V2.0) |
+| Hosting | GitHub Pages; GitHub Actions deploy approved in principle (D17), final approval at M7 |
+| PWA | `vite-plugin-pwa` (Workbox), prompt-to-update |
+| Tests | Vitest (+ fake-indexeddb), Playwright (Node, installed Edge channel), Supabase local stack or free dev project for RLS/sync (D12) |
+| Other libraries | `uuid` (v7 new records, v5 legacy import ids), `fflate` (ZIP), `lucide-react` + in-house `DoubleFlowIcon`, self-hosted fonts |
 
-Free-tier caveat **[UNVERIFIED — check current Supabase terms before creating the project]**: inactive free projects are paused after about a week and have size limits. Local-first design means the app keeps working while paused; sync resumes when the project is restored.
-
-## 4. V1.2 application structure
+## 4. V2 application structure [APPROVED in principle; created from M1]
 
 ```
-src/
-  domain/       pure TS, no React/IO: plan engine, phase resolution, recovery rules, progression, nutrition math
-  config/       default program definition as data (exercise catalogue, slots, rest, RIR) — no personal values
-  data/
-    db.ts       Dexie schema + versioned migrations
-    repo/*.ts   typed repositories; every write goes through here (stamps ids, timestamps, outbox)
-    sync/       outbox push, pull, conflict resolution, photo upload queue
-    legacy/     importer for localStorage 'soloVirtus1' and V1 backup files
-  auth/         Supabase client, session handling, owner gate
-  features/     today, workout, nutrition, recovery, running, progress, settings
-  ui/           design-system components (tokens from DESIGN_SYSTEM.md)
-  pwa/          service worker registration, update prompt
+app/                          isolated V2 project; V1 index.html at repo root untouched
+  src/
+    domain/                   pure TypeScript, no React or I/O
+      units/ program/ schedule/ coaching/ recovery/ nutrition/ progress/ backup/
+    data/
+      db.ts                   Dexie schema + versioned migrations
+      repo/                   the only write path (ids, timestamps, revision, outbox in one transaction)
+      sync/                   push, change-feed pull, reconciliation, conflict queue, photo upload queue
+      legacy/                 V1 importer + import ledger
+    auth/                     session, sign-out lock/erase
+    pages/                    today train fuel recover progress coach schedule settings
+    ui/                       tokens, components, icons, artwork slots
+    pwa/                      service worker registration, update prompt
+  supabase/                   SQL migrations, policies, RPCs, synthetic seed, tests
 ```
 
-Rules: UI never touches IndexedDB or Supabase directly; domain functions are pure and unit-tested; personal values exist only as user data.
+Rules:
+- UI never touches IndexedDB or Supabase directly.
+- Domain functions are pure and unit-tested.
+- No owner data in source.
+- Dev servers bind to `127.0.0.1`.
 
-## 5. Sync, offline and authentication
+## 5. Synchronization [PROPOSED, to be proven by M3 tests] (A3)
 
-### Identity
-- Every record has a client-generated **UUID v7** id (time-sortable) created at the moment of the user action. The same id is used locally and in Postgres → retries can never duplicate rows.
-- Natural-key uniqueness where a record is "one per day": `unique(user_id, date)` on `recovery_checkins`, `bodyweights`, `workout_sessions(user_id, date, session_slot)`. Upserts use these keys so two devices creating the same day merge into one row.
-- Set logs: `unique(session_id, exercise_id, set_no)`.
+### 5.1 Goals
+- No update is ever skipped. Duplicates are harmless.
+- Conflicts are detected on the server, never decided by client clocks.
+- Nothing is discarded silently.
 
-### Offline write queue (outbox)
-1. Repository write = one Dexie transaction: update the record table **and** append `{op_id, table, record_id, op: upsert|delete, payload, base_version, created_at}` to `outbox`.
-2. Sync worker runs on app start, on `online`, on visibility change and every 60 s while visible. It pushes outbox entries in order, in batches, via `upsert(..., { onConflict: 'id' })`.
-3. On success, entry removed and the record's `server_version`/`synced_at` updated. On network failure: exponential backoff (max 5 min). On 4xx validation error: entry moved to `outbox_failed` and shown in Settings → Sync (never silently dropped).
-4. Deletes are soft (`deleted_at`) so they propagate; hard purge after 30 days once synced everywhere.
+### 5.2 Write path (push)
+1. **Local write.** A user action runs one Dexie transaction that writes the record **and** an outbox entry `{op_id, table, id, op, payload, base_revision}`. `op_id` is a UUID and is the idempotency key.
+2. **Push.** Outbox entries are sent in order, in batches, to the RPC `apply_changes(ops)`. All writes go through this RPC; there are no direct table writes (§5.8).
+3. **Server processing, per op:**
+   - If `processed_ops(owner_id, op_id)` exists, return the stored result. Duplicate requests are no-ops.
+   - Otherwise, inside a savepoint, compare-and-set: apply only if the current `revision = base_revision`, or the row doesn't exist and `base_revision` is null.
+   - On success, the trigger sets `revision = revision + 1`, `updated_at = now()` and `txid = pg_current_xact_id()`. The result `{op_id, status: applied, revision}` is stored in `processed_ops`.
+   - On mismatch, return `{status: conflict, server_row}` and apply nothing.
+4. **Client handling.**
+   - Results are matched by `op_id`, so **out-of-order responses** don't matter.
+   - The local `server_revision` only moves forward (`max(known, returned)`).
+   - An outbox entry is removed only after an `applied` or `conflict` result has been recorded locally.
+   - **Interrupted pushes** are simply retried with the same `op_id`s.
+   - At most one in-flight op per record.
+5. **Retry policy.** Network errors use exponential backoff up to 5 min. Validation errors move the entry to `outbox_failed`, shown in Settings → Sync.
 
-### Pull
-- Each table pulled with `updated_at > last_pulled_at[table]` (server timestamp set by trigger, not client clock), paged.
-- Pulled rows applied unless the local row has a pending outbox entry (local unsynced change wins until pushed, then conflict rules apply).
+### 5.3 Read path: commit-ordered change feed (pull)
 
-### Conflict resolution
-- Default: **last-writer-wins per row** using server `updated_at` plus a per-row `version` integer incremented by trigger. Push includes `base_version`; if server `version` > `base_version`, the server copy is newer → apply field-level merge:
-  - Append-only collections (set logs, food entries, activities, photos) are separate rows, so concurrent additions never conflict.
-  - Scalar edits to the same row: newer `updated_at` wins; the losing version is saved to `conflict_log` (viewable in Settings) — nothing is silently lost.
-- Single user, so true conflicts are rare (two devices editing the same set offline).
+Every synced row carries `txid xid8`: the ID of the transaction that last wrote it, set by a trigger.
 
-### Authentication and owner-only access
-- Supabase email magic link (or email + password) — free. **Sign-ups disabled** in the dashboard after the owner account exists.
-- Additional gate: `owner` table holding the owner's `auth.uid()`; RLS policies also require `auth.uid()` to be the owner (defence if sign-ups are accidentally re-enabled).
-- Only the publishable/anon key ships in the client (public by design). Service-role key never in the repo, client, or CI logs.
-- Session stored by supabase-js in localStorage; sign-out clears local IndexedDB only on explicit "remove data from this device".
+- **Watermark.** The server computes `W = pg_snapshot_xmin(pg_current_snapshot())`. Every transaction with an ID below `W` has finished (committed or aborted), so its rows are visible now. Any transaction still in flight, or started later, has an ID ≥ `W`.
+- **Pull.** `pull_changes(since, W, after_key, limit)` returns the owner's rows with `since ≤ txid < W`, ordered by the key `(txid, table, id)`, in pages.
+  - `W` is fixed for the whole pull session, so pagination is stable.
+  - The client stores `cursor = W` only after **all** pages have been applied, each page in one local transaction.
+- **Why nothing is missed.** A transaction that hadn't committed when `W` was taken has an ID ≥ `W`, so the next pull (from `since = W`) returns its rows.
+  - A row updated again during paging gets a new `txid` ≥ `W` and is fetched next time.
+  - Applying rows is idempotent (by `revision`), so seeing a row twice is harmless.
+  - Unlike a sequence number assigned *before* commit, a missing row can only arrive later, never be skipped.
+- **Caveats** (covered by the M3 tests):
+  - A long-running transaction anywhere on the database holds `W` back. That delays sync but never loses data. All app writes are short RPCs.
+  - `xid8` is 64-bit, so there's no wraparound.
+  - Requires PostgreSQL ≥ 13. Supabase runs newer versions **[UNVERIFIED for the owner project until M3]**.
+- **Optional real-time.** Supabase Realtime may be added later only as a "something changed, pull now" hint. It is never the source of truth, because messages sent while a device is offline are not replayed.
+- **Pull while unpushed.** A pulled row that has a pending local outbox entry doesn't overwrite the local row. The push resolves it first, either applied or as a conflict.
 
-### Photos
-- Locally: Blob in IndexedDB `photos` table. Cloud: private bucket `progress-photos`, path `{user_id}/{photo_id}.jpg`, uploaded from a queue (resumable on reconnect).
-- Display via short-lived signed URLs (e.g. 1 h) or the local Blob if present. Never public URLs.
+### 5.4 Conflicts
 
-## 6. Deployment, PWA, testing, rollback
+| Case | Handling |
+|---|---|
+| Concurrent edit of the same row | Server rejects the stale write. The client stores both versions in `conflict_log` and shows a review item. Settings/preferences: newer field wins, and the other value is kept in the log. |
+| Separate additions (sets, meal logs, activities, photos) | Separate rows, so they never conflict |
+| **Edit vs delete** | Delete is a soft delete (`deleted_at`) with `base_revision`. Either order produces a conflict. For protected data (completed sessions, sets, photos) the default is to keep the data and ask; it is never silently resolved by deleting. |
+| Completed sessions | Immutable except through an explicit owner edit (audited) |
 
-### GitHub Pages + Vite
-- `vite.config.ts`: `base: '/solo-virtus/'`. Hash routing avoids 404s on refresh.
-- Build-time env vars `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` stored as GitHub Actions variables (not secrets-in-repo). `.env.example` committed with placeholders only.
-- Workflow: on PR → lint, typecheck, Vitest, Playwright; on `main` → same, then build and deploy with `actions/deploy-pages`.
-- The prototype is copied to `dist/legacy/index.html` so it stays reachable at `/solo-virtus/legacy/` during and after cut-over. Its localStorage stays on the same origin, so the V1.2 importer can read it.
+### 5.5 Tombstones, long-offline devices and full reconciliation
+- **Tombstones** (`deleted_at`) are kept for **≥ 180 days**.
+- **Purging.** A tombstone is purged only after it is older than the retention period **and** every registered device's acknowledged cursor is past it. The server records `purge_horizon` per owner.
+- **Long-offline device:**
+  1. If its `cursor < purge_horizon`, or its cursor is lost or corrupt (**cursor recovery**), it runs **full reconciliation**.
+  2. First it pushes its outbox as normal, so conflicts are surfaced.
+  3. Then it pages through `list_manifest(table)`, which returns `(id, revision, deleted)` for every server row, and compares:
+     - server newer → fetch the row;
+     - local unsynced → push it;
+     - local row was synced before but is missing on the server → a **"missing on server" review queue**, never a silent delete.
+  4. Finally it sets `cursor = W` from the start of the manifest pass.
+- Reconciliation is idempotent and can be interrupted and restarted.
 
-### PWA cache and offline
-- Workbox precache of the built assets (content-hashed filenames); navigation fallback to `index.html`.
-- `registerType: 'prompt'`: a new version shows "Update available — reload" rather than swapping assets mid-workout. Never auto-reload during an active workout session.
-- Supabase API calls are **not** cached by the service worker — offline data comes from IndexedDB, not HTTP cache.
-- Manifest: name, icons (192/512, maskable), `start_url: '/solo-virtus/'`, `display: standalone`, theme colors from the design system.
-- On first run request `navigator.storage.persist()`.
+### 5.6 Devices
+`devices(id, owner_id, label, last_cursor, last_seen)`: used for tombstone purging and the Settings sync status.
 
-### Testing
-- Unit (Vitest): phase resolution, plan generation parity with V1.1 (golden snapshot generated from the prototype), recovery rules, migrations, importer, conflict merge.
-- Integration: Dexie migrations from every prior schema version (fixtures).
-- RLS (Supabase local via Docker/CLI): owner can CRUD own rows; a second user gets zero rows and cannot insert with a foreign `user_id`; storage objects under another user's prefix are inaccessible.
-- E2E (Playwright): offline create → reconnect → appears on a second browser context; import of V1 backup; install/update prompt.
-- No test touches the production Supabase project.
+### 5.7 Offline edits
+Offline edits sit in the outbox indefinitely. The UI shows the unsynced count. Nothing expires client-side.
 
-### Release and rollback
-- Releases tagged (`v1.1.0`, `v1.2.0`…) on `main`; CHANGELOG updated per release.
-- Rollback = redeploy the previous tag via the workflow's manual `workflow_dispatch` input. Database migrations are forward-only and additive within a release (new columns nullable) so the previous frontend still works; destructive migrations only in a later release after the old frontend is retired.
-- Data rollback: Supabase free tier has no point-in-time recovery **[UNVERIFIED]** → the app keeps manual JSON export, and a scheduled export reminder.
+### 5.8 Privileges (A8)
+- **Tables.** Direct `insert/update/delete` on synced tables is **revoked** from `anon` and `authenticated`. `authenticated` keeps `select`, under RLS owner policies.
+- **RPCs.** `apply_changes`, `pull_changes` and `list_manifest` are `security definer` with `set search_path = ''`.
+  - Each one checks `auth.uid()` against the owner table and **sets `owner_id` server-side**; it never takes it from the payload.
+  - Execute permission is granted only to `authenticated` and revoked from `public`/`anon`.
+- **Triggers** enforce `revision`/`txid`/`updated_at` even for privileged writes.
+- **Tests** use two synthetic accounts. Every RPC and every table, read and write, is checked for cross-owner and anonymous denial.
+
+## 6. Authentication, offline and sign-out security [PROPOSED] (D5, D6, A4)
+
+- **Login.** Email + password, with a persistent session (supabase-js refresh token, `storageKey: 'sv2-auth'`). Account recovery is by password-reset email. Session lifetime, recovery flow and installed-PWA behavior on the owner's phone are verified before production (D5) **[UNVERIFIED]**.
+- **Account-specific storage.** The Dexie database is named `sv2-<user-id>`. The app opens only the database belonging to the authenticated (stored) session.
+- **Ordinary offline use.** A stored session exists, even if its access token has expired. The app opens that account's database and works normally; sync pauses with a banner until the token refreshes. Logging is never blocked.
+- **After deliberate sign-out:**
+  - The stored session is removed, so the app can't reopen any `sv2-*` database until the user signs in again. Signing in needs a network connection.
+  - Two choices:
+    - **Sign out:** the data stays on the device, locked to the account.
+    - **Sign out and erase this device:** refused while unsynced outbox entries exist. If local-only photos exist, it requires an export or a typed confirmation.
+  - Nothing is deleted silently.
+- **Honest labelling:** "Data on this device is stored in the browser and is **not encrypted by SOLO Virtus**. Anyone with access to this device's browser profile could read it." Any later app lock (D6) is described as a convenience lock, not encryption.
+- **Service worker** (also §9): it caches only the public, content-hashed build files.
+  - Supabase API, auth and storage URLs (including signed photo URLs) are **network-only** and never stored in Cache Storage.
+  - Photos are kept as Blobs in the account database only.
+  - A test lists Cache Storage contents and fails if any Supabase URL is present.
+
+## 7. Private photos [PROPOSED] (A7)
+- **Capture.** Images are re-encoded through a canvas (longest side ≤ 2048 px, JPEG/WebP). This removes EXIF and GPS data and fixes orientation. Stored locally as a Blob with a SHA-256 checksum.
+- **`sync_mode = local` by default.** Upload happens only when the separate photo-sync setting is on **and** the photo is marked for sync. Both are explicit owner actions.
+- **Storage.** Private bucket `progress-photos`, path `{owner_id}/{photo_id}.jpg`, owner-only storage policies, size and type limits. Display uses signed URLs with a short expiry (~5 min), fetched into a Blob.
+- **Status shown everywhere:** the gallery, the sync status and the backup manifest all distinguish *local-only*, *queued*, *synced* and *failed*.
+
+## 8. Backup and restore [PROPOSED] (D14)
+- **Export** produces a `.zip` containing:
+  - `manifest.json`: format `solo-virtus-backup`, schema version, app version, export time, per-table counts, photo list with sync mode, SHA-256 per file, and an `incomplete` flag with reasons;
+  - `data/<table>.json`;
+  - `photos/<id>.<ext>`.
+- **Completeness.** Export waits for photo storage. If any selected photo can't be read, the archive is marked incomplete and the owner is told before saving.
+- **Restore:**
+  1. Validate the archive (checksums, schema, references).
+  2. Dry-run report: counts, rejects, duplicates.
+  3. Confirm.
+  4. Apply in **one Dexie transaction**, with an undo snapshot staged first. On failure, nothing changes and the previous undo is kept.
+  - Restored rows enter the outbox as ordinary edits, so they sync.
+- **Legacy.** V1 JSON backups are accepted through the legacy importer (§10).
+- Checksums detect corruption only. **They are not encryption.**
+
+## 9. PWA, hosting and deployment [APPROVED in principle; final at M7] (D17)
+- **Build.** Vite `base` for the GitHub Pages path; hash routing.
+- **Service worker.** Precaches content-hashed assets; navigation falls back to the app shell. `registerType: 'prompt'`: "Update available" is shown, and is **deferred while a workout is active**. `navigator.storage.persist()` is requested on first run.
+- **Deploy.** A GitHub Actions workflow builds V2 to a preview path (`/solo-virtus/app/`) while V1.1 stays at `/solo-virtus/`. Changing the Pages source from "branch" to "GitHub Actions" is a production change that needs approval at M7.
+- **Cut-over** (only after parity, migration, security and owner acceptance): V2 moves to the root and V1 to `/solo-virtus/legacy/`. Both stay on the same origin, so the V2 importer can read V1 storage.
+- **Environment.** Build-time public values (Supabase URL, anon key) are GitHub Actions variables, and `.env.example` holds placeholders. Service-role keys are never used in the client or CI.
+
+## 10. Migration and rollback [PROPOSED] (A6)
+
+- **Namespaces:**
+
+  | | V1 | V2 |
+  |---|---|---|
+  | localStorage | `soloVirtus1` | keys prefixed `sv2:` |
+  | IndexedDB | `soloVirtus` | `sv2-<user-id>` |
+  | Auth storage | — | `sv2-auth` |
+
+  V2 only **reads** V1 storage and never writes, renames or deletes it.
+- **Import:**
+  1. Inspect V1 storage, or a V1 JSON file.
+  2. Validate (port of V1.1 `clean()`).
+  3. Dry-run report.
+  4. Confirm.
+  5. Write with deterministic UUID v5 ids and an import-ledger entry.
+  - Repeating the import changes nothing. A collision with different content keeps both records and logs the clash.
+  - Details: `DATABASE_SCHEMA.md` §7.
+- **Rollback before cut-over:** nothing to do. V1.1 is still production.
+- **Rollback after cut-over:**
+  1. Revert the deploy. V1.1 returns and reads its own **pre-cut-over** data, which was never modified.
+  2. Records created in V2 after cut-over **stay in V2**: in the V2 account database on each device and in Supabase. They aren't lost, but **V1 can't see them; rolling back doesn't transfer them**.
+  3. To use them in V1, the owner runs V2's **"Export for V1"**. It writes a V1-format JSON file that merges the V1 data with the post-cut-over records V1 can represent (sets by exercise name, foods, recovery, runs, bodyweight, photos). Fields V1 can't hold are listed in the export report.
+  4. The owner then restores that file in V1, which keeps its own undo copy.
+  5. V2 stays reachable (preview path or a redeploy) so the data can be exported again later.
+  - This procedure is rehearsed in M7 before cut-over.
+
+## 11. Testing
+See `ACCEPTANCE_CRITERIA.md`.
+- **Unit:** Vitest for domain modules, with fake-indexeddb for repositories and migrations.
+- **End-to-end:** Playwright (Node) on the installed Edge channel at phone and desktop sizes.
+- **Security and sync:** the Supabase local stack (or a free dev project, D12) for RLS, RPC privileges, the change feed under concurrent out-of-order commits, and two-account denial.
+- **V1 guard:** the Python suite in `tests/` keeps guarding V1 until it is retired.
+- **Data:** synthetic fixtures only.
