@@ -2,7 +2,19 @@
 
 ## Unreleased
 
-### Docs — V1.2 Connected Foundation planning (branch `docs/v1.2-final`, PR pending review)
+### V1.2 M1 — foundation shell (branch `feat/v1.2-m1-foundation`, PR pending review)
+- New isolated `app/`: Vite + React + strict TypeScript + Tailwind, pinned dependencies and lockfile.
+- Approved Roman design tokens and typography, with self-hosted OFL fonts and licence files.
+- Shared primitives and the standardized Double Flow icon.
+- Navigation: mobile bottom tabs + header "More" menu (Coach, Schedule, Settings), desktop eight-page sidebar at ≥1024 px (D22). Skip link, focus management, reduced motion, safe areas.
+- Eight placeholder pages with clearly labelled unavailable states. Local-time greeting with no personal identifiers.
+- Strict CSP in the production build; dev/preview servers bound to 127.0.0.1. No deployment.
+- Tests: 27 unit tests and 30 end-to-end tests (layout, zoom, keyboard, touch, menu, network, axe). Bundle budget script (initial JS 71.8 KB gzip).
+- PR-only GitHub Actions CI covering the V2 checks and the V1 regression suite (D23). No deploy job.
+- Decisions D21–D24 (Q1–Q4) recorded. Review screenshots in `docs/screenshots/m1/`.
+
+### Docs — V1.2 Connected Foundation (PR #2, merged `d730877`)
+
 - `MASTER_SPEC.md` is now the approved product contract, verbatim and not edited.
 - Added `DECISIONS.md`: register of D1–D20, amendments A1–A14 and open clarifications.
 - Added `PAGE_SPECIFICATIONS.md`, `INTEGRATIONS.md` (verification status of external services), `ACCEPTANCE_CRITERIA.md` and `M1_PROPOSAL.md`.

@@ -1,6 +1,6 @@
 # M1 Proposal — Foundation Shell and Design System
 
-**Status: proposal for ChatGPT review and owner authorization. No V1.2 application code has been written.**
+**Status: authorized (AUTH-2, 2026-12-07) and implemented on `feat/v1.2-m1-foundation`; PR open for review, not merged.** Decisions Q2–Q4 are resolved as D22–D24. Results are recorded in `HANDOFF.md`.
 
 ## 1. Goal
 An empty but production-quality V2 shell. It contains:

@@ -50,7 +50,7 @@ Calendar category colors:
 - **Mobile:** bottom tabs for **Today, Train, Fuel, Recover, Progress**. The header has the wordmark plus a menu with **Coach, Schedule, Settings**.
   - The reference shows calendar and sliders icons in the header. Coach must be equally easy to find, e.g. a labelled menu.
 - **Desktop:** a persistent sidebar with all eight pages.
-- **Breakpoint:** proposed at 1024 px **[Q2]**.
+- **Breakpoint: 1024 CSS px** (D22). Below it: bottom tabs + header menu. From 1024: sidebar.
 - Keyboard: visible focus rings; skip-to-content link; logical tab order.
 
 ## 6. Icons

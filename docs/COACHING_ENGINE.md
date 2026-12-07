@@ -35,7 +35,11 @@ Sources: `MASTER_SPEC.md` §4 and `DECISIONS.md` D3, D4, D10, A2, A14.
 **V1.2 implementation:**
 - The rules become the pure domain module `recovery-v1`, with **parity tests** against V1.1 `plan()`.
 - The **explanation** lists each fired rule in plain language, e.g. "Sleep 5.2 h < 6 h".
-- **Missing or stale inputs** never count as favorable. With no data, the output keeps the v1 prescription but is labelled **"No recovery data — standard prescription"**, and no data-driven increase is possible (clarification Q1).
+- **Missing or stale inputs** never count as favorable (D21). With no data:
+  - the label is **"No recovery data — standard prescription."**;
+  - nothing implies optimal recovery or favorable readiness;
+  - the planned workout is allowed with no recovery-driven increases;
+  - a manual check-in is offered.
 - **Known limitation, accepted until V1.3:** v1 counts correlated signals (readiness, HRV, sleep) as separate flags. In this direction it can only *reduce* load, never increase it.
 
 ## 3. recovery-v2 (proposed heuristics; disabled until validated, V1.3)

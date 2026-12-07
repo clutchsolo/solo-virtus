@@ -37,7 +37,7 @@ Each report covers:
 | F1 | V1.2 | Undo. Nutrient snapshot (template edits leave past logs unchanged). Unknown ≠ 0. Legacy estimates labelled (D9). Offline logging. |
 | F2–F4 | V1.4 | Scaling and unit conversion. Grocery subtraction never negative. Source and licence recorded. Baseline change needs approval. |
 | R1 | V1.2 manual | Provenance and manual-override record. Stale data can't trigger a load increase. |
-| R2 | V1.2 | recovery-v1 parity with V1.1 on a full fixture grid. Fired rules listed. Pain/illness gate overrides everything. Missing data labelled, never favorable (D3, Q1). recovery-v2 disabled. |
+| R2 | V1.2 | recovery-v1 parity with V1.1 on a full fixture grid. Fired rules listed. Pain/illness gate overrides everything. Missing data labelled "No recovery data — standard prescription.", never favorable, no recovery-driven increase, manual check-in offered (D3, D21). recovery-v2 disabled. |
 | R3 | V1.2 basic | Mobility completion persists and syncs. |
 | R4, P2 | V1.3 | Sample counts. Gaps omitted. No causal wording. PRs recompute after edit or delete. |
 | P1 | V1.2 basic | Rolling average excludes gaps. "Insufficient data" shown instead of a trend claim. Photos local-only by default and **never uploaded without opt-in** (A7). Comparison controls. |
