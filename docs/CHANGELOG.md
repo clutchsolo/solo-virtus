@@ -10,7 +10,10 @@
 - Fixed Workout tab crash when a set was logged before an earlier set.
 - Training phases configurable in Settings (replaces hard-coded dates); no personal targets or milestone in code.
 - Cleared date field falls back to today.
-- Browser test suite: 12 baseline + 16 stabilization tests.
+- Browser test suite: 12 baseline + 20 stabilization tests.
+- Release preparation: prominent "Setup needed" reminder on Today/Workout when no training phases are set (with an explicit opt-out) and when calorie/protein targets or the bodyweight milestone are missing.
+- Photo migration ids are now content-based, so an interrupted or repeated migration never duplicates photos; malformed legacy entries are left in place rather than dropped.
+- Undo of a restore is now reversible (Undo ⇄ Redo): the version being replaced is always kept, so changes made after a restore cannot be lost by undoing.
 
 ### Docs — project foundation (branch `docs/project-foundation`)
 - Added `AGENTS.md` (shared AI rules) and `docs/*` (spec, architecture, design, training, nutrition, coaching, schema, roadmap, changelog, handoff); `CLAUDE.md` defers to `AGENTS.md`; expanded `README.md`.

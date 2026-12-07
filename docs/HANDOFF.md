@@ -1,6 +1,6 @@
 # Handoff
 
-_Last updated: 2026-12-07 by Claude Code._
+_Last updated: 2026-12-07 by Claude Code (V1.1 release candidate)._
 
 ## Current progress
 
@@ -8,7 +8,8 @@ _Last updated: 2026-12-07 by Claude Code._
 |---|---|
 | Docs (revised roadmap, V1.2 plan, privacy review) | Committed on `docs/project-foundation` |
 | V1.1 stabilization | Implemented + tested on `fix/v1.1-stabilization` (branched from the docs branch) |
-| Push / deploy | **Not done** — awaiting owner approval. Live site unchanged. |
+| Owner local acceptance | 9/9 checks passed with fictional data (no real records logged yet) |
+| Push / PR | Authorized: branch pushed, PR to `main` opened for ChatGPT review. **Not merged, not deployed.** |
 | Supabase | Not configured (plan only) |
 
 ## V1.1 changes (`index.html`)
@@ -22,20 +23,23 @@ _Last updated: 2026-12-07 by Claude Code._
 7. **Configurable training phases**: Settings → Training phases (name, start, end, equipment, volume). Replaces the hard-coded dates.
 8. **Privacy**: no calorie/protein defaults, the bodyweight milestone is now a setting, and no phase dates remain in the code.
 9. A cleared date field falls back to today; history links escape their date keys.
+10. **Setup reminder** (release prep): Today and Workout show "Setup needed" when no training phases exist (opt-out checkbox in Settings), and Today lists missing calorie/protein targets and milestone.
+11. **Photo migration hardening**: ids derived from photo content (`legacy-<FNV hash>-<length>`), so re-running after an interruption, or with reordered data, overwrites instead of duplicating. If IndexedDB is unavailable, legacy photos stay in localStorage and remain visible.
+12. **Restore undo is a swap**: Undo stores the current version before switching back, and the button becomes "Redo last restore", so nothing added after a restore is lost.
 
 ## Owner actions after deploying V1.1 ⚠
 
-- **Enter the training phases in Settings right away.** Until then every date uses the full gym program, including the current reduced-volume week. The values are in `private/OWNER_PROFILE.md` (git-ignored, on this PC only).
+- **Enter the training phases in Settings.** The app now shows a "Setup needed" reminder until you do, but until then every date uses the full gym program. The values are in `private/OWNER_PROFILE.md` (git-ignored, on this PC only).
 - Enter the bodyweight milestone in Settings → Targets. Calorie/protein targets already saved in the browser are kept. If they show "—", re-enter them.
 - Export a fresh backup.
 
 ## Tests completed
 
-- **Browser suite** (`tests/`, pytest + Playwright on installed Edge, 390×844 viewport): **28/28 pass** on V1.1.
+- **Browser suite** (`tests/`, pytest + Playwright on installed Edge, 390×844 viewport): **32/32 pass** on the release candidate.
   - Baseline (12): workout logging, previous performance, Wednesday run, nutrition quick/custom/remove, recovery reduce + pain, running, bodyweight/history, timer, export, restore, coaching check-in. **12/12 also pass on the original app.**
-  - Stabilization (16): **14 fail on the original app and pass on V1.1**, which confirms the bugs and the fixes. The other 2 (photo delete, export→restore round trip with photos) pass on both.
+  - Stabilization (20): the original 16 (14 of which fail on V1.0, confirming the bugs) plus 4 release-prep tests: setup reminder, interrupted migration without duplicates, legacy photos kept when IndexedDB is blocked, reversible undo that keeps later changes.
 - **Bug confirmations on the original app**: the gap-in-sets crash (`Cannot read properties of null (reading 'done')`). After 12 large photos, a meal logged next was lost on reload.
-- **Plan equivalence**: with the owner's phases entered, `plan()` gave identical output on V1.0 and V1.1 for **11,616 cases** (121 dates from 2026-11-01 to 2027-03-01 × 96 scenarios: recovery states, equipment overrides, dumbbells, session overrides). The script is kept outside the repo because it contains private dates.
+- **Plan equivalence** (re-run on the release candidate): with the owner's phases entered, `plan()` gave identical output on V1.0 and V1.1 for **11,616 cases** (121 dates from 2026-11-01 to 2027-03-01 × 96 scenarios: recovery states, equipment overrides, dumbbells, session overrides). The script is kept outside the repo because it contains private dates.
 - Exercise tables and predefined meals are byte-identical to V1.0 (hash compared).
 - A Settings screenshot at phone width was checked visually.
 - **Not done**: testing on the owner's actual phone with real data, Safari/iOS, and a real storage quota on a phone.
@@ -47,11 +51,21 @@ _Last updated: 2026-12-07 by Claude Code._
 - Recovery flags count correlated metrics (readiness, HRV, sleep) separately. Unchanged pending ChatGPT's V1.3 spec.
 - Node.js is not installed on this PC. It's needed for V1.2.
 - Supabase free-tier terms (pausing, limits) need checking before the project is created.
-- Merge order: `docs/project-foundation` → `main`, then `fix/v1.1-stabilization` → `main` (or merge the app branch alone, since it contains both).
+- Only the `fix/v1.1-stabilization` PR is needed: it contains the docs commit too.
+- GitHub CLI isn't installed, so the PR was opened through the GitHub website.
+
+## Deployment (after final approval)
+
+1. Merge the PR into `main` on GitHub ("Create a merge commit"). GitHub Pages redeploys `main` automatically, usually within a few minutes.
+2. Open https://clutchsolo.github.io/solo-virtus/ on the phone and hard-refresh. Check that the "Setup needed" card appears.
+3. Enter the phases and targets in Settings, then export a backup.
+
+## Rollback
+
+- On GitHub, open the merged PR and click **Revert**, then merge the revert PR. Pages redeploys the previous version.
+- Data stays safe on rollback: V1.0 reads the same localStorage key and ignores the new `settings` field. Photos moved to IndexedDB would not show in V1.0, but they are not deleted and reappear when V1.1 returns. Export a backup before rolling back.
 
 ## Recommended next steps
 
-1. Owner: review the diff (`git log main..fix/v1.1-stabilization`, `git diff main fix/v1.1-stabilization`).
-2. Owner: test V1.1 locally with real data. Run `python -m http.server 8000` and open http://localhost:8000. This is a different web address from the live site, so its storage starts empty. Restore your exported backup there, check it, and then enter the phases.
-3. On approval: push both branches, merge to `main`, wait for GitHub Pages to deploy, enter phases on the phone, and export a backup.
-4. Next assignment: V1.2 scaffold (install Node LTS; Vite + React + TS + Tailwind project in a `app/` folder; Dexie schema; legacy importer with parity tests). Use the Supabase local stack only, with no production project yet.
+1. ChatGPT reviews the PR; owner gives final approval; merge and deploy as above.
+2. Next assignment: V1.2 scaffold (install Node LTS; Vite + React + TS + Tailwind project in a `app/` folder; Dexie schema; legacy importer with parity tests). Use the Supabase local stack only, with no production project yet.
