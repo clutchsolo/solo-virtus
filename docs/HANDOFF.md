@@ -52,7 +52,7 @@ _Last updated: 2026-12-07 by Claude Code (V1.1 release candidate)._
 - Node.js is not installed on this PC. It's needed for V1.2.
 - Supabase free-tier terms (pausing, limits) need checking before the project is created.
 - Only the `fix/v1.1-stabilization` PR is needed: it contains the docs commit too.
-- GitHub CLI isn't installed, so the PR was opened through the GitHub website.
+- GitHub CLI was installed and authenticated (`gh`) on 2026-12-07; the PR was opened with it.
 
 ## Deployment (after final approval)
 
