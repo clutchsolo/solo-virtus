@@ -1,0 +1,23 @@
+# Personal data — never commit (public repo)
+private/
+solo-virtus-backup*.json
+solo-virtus-raw*.json
+*backup*.json
+*.sql
+*.dump
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Tooling
+.venv/
+__pycache__/
+.pytest_cache/
+test-results/
+node_modules/
+dist/
+coverage/
+.DS_Store
+Thumbs.db
