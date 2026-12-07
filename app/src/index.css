@@ -1,0 +1,83 @@
+@import 'tailwindcss';
+
+/* Self-hosted fonts (SIL OFL 1.1; licences in public/licenses). Latin subsets, only the weights used. */
+@import '@fontsource/cinzel/latin-500.css';
+@import '@fontsource/cormorant-garamond/latin-600.css';
+@import '@fontsource/inter/latin-400.css';
+@import '@fontsource/inter/latin-500.css';
+@import '@fontsource/inter/latin-600.css';
+
+/* Design tokens: docs/DESIGN_SYSTEM.md. Tests read these values for contrast checks. */
+@theme {
+  --color-obsidian: #10110f;
+  --color-graphite: #1e211e;
+  --color-marble: #eae5d9;
+  --color-bronze: #c6a66b;
+  --color-olive: #788675;
+  --color-terracotta: #b76f65;
+  --color-stone: #969b91;
+  --color-line: #33372f;
+
+  --color-cat-strength: #c6a66b;
+  --color-cat-endurance: #829b9d;
+  --color-cat-mobility: #9c96b0;
+  --color-cat-recovery: #788675;
+  --color-cat-nutrition: #ba9275;
+  --color-cat-coaching: #b3a38b;
+
+  --font-brand: 'Cinzel', ui-serif, Georgia, serif;
+  --font-display: 'Cormorant Garamond', ui-serif, Georgia, serif;
+  --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+
+  /* One breakpoint (decision Q2): sidebar from 1024 CSS px, mobile navigation below. */
+  --breakpoint-*: initial;
+  --breakpoint-lg: 1024px;
+}
+
+:root {
+  --nav-h: 4rem;
+  color-scheme: dark;
+}
+
+html {
+  background: var(--color-obsidian);
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  background: var(--color-obsidian);
+  color: var(--color-marble);
+  font-family: var(--font-sans);
+  font-size: 1rem;
+  line-height: 1.5;
+  /* Long words wrap instead of overflowing at large text sizes or narrow widths. */
+  overflow-wrap: break-word;
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+  overflow-x: hidden;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-bronze);
+  outline-offset: 2px;
+  border-radius: 0.375rem;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Reduced motion: no transitions or animations at all. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0s !important;
+    animation-duration: 0s !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -1,0 +1,54 @@
+# Pull-request checks only (decision Q3). No deployment of any kind.
+# Runs on GitHub-hosted Ubuntu (x64): browsers and Python come from the runner, not the owner's PC.
+name: CI
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    name: V2 app (lint, types, unit, build, size, e2e + accessibility)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npm run size
+      - name: Install Microsoft Edge for Playwright
+        run: npx playwright install --with-deps msedge
+      - name: End-to-end, layout and axe accessibility tests
+        run: npx playwright test
+        env:
+          CI: 'true'
+
+  v1:
+    name: V1 regression suite (production index.html)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r tests/requirements.txt
+      - name: Install Microsoft Edge for Playwright
+        run: python -m playwright install --with-deps msedge
+      - run: python -m pytest tests -p no:playwright -q

@@ -16,6 +16,8 @@ solo-virtus-raw*.json
 __pycache__/
 .pytest_cache/
 test-results/
+playwright-report/
+blob-report/
 node_modules/
 dist/
 coverage/
