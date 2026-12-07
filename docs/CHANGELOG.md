@@ -10,10 +10,14 @@
 - Fixed Workout tab crash when a set was logged before an earlier set.
 - Training phases configurable in Settings (replaces hard-coded dates); no personal targets or milestone in code.
 - Cleared date field falls back to today.
-- Browser test suite: 12 baseline + 20 stabilization tests.
+- Browser test suite: 12 baseline + 26 stabilization tests.
 - Release preparation: prominent "Setup needed" reminder on Today/Workout when no training phases are set (with an explicit opt-out) and when calorie/protein targets or the bodyweight milestone are missing.
 - Photo migration ids are now content-based, so an interrupted or repeated migration never duplicates photos; malformed legacy entries are left in place rather than dropped.
 - Undo of a restore is now reversible (Undo ⇄ Redo): the version being replaced is always kept, so changes made after a restore cannot be lost by undoing.
+- Independent review fixes (ChatGPT, PR #1):
+  - Export waits for photos to finish loading, and asks for confirmation when photo storage can't be read and the backup would be incomplete. Adding, deleting and restoring photos also wait for loading. Opening photo storage times out (8 s) instead of hanging.
+  - The setup reminder now warns when the *selected date* is outside every configured phase (opt-out renamed accordingly). Prescription logic unchanged.
+  - Restore and undo use a two-step commit: the new undo copy is written as `pending` and promoted only after the replacement records are saved. On failure the pending copy is discarded, and the previous records and undo/redo state are untouched. An interrupted operation is resolved on the next load by comparing a hash of the saved records.
 
 ### Docs — project foundation (branch `docs/project-foundation`)
 - Added `AGENTS.md` (shared AI rules) and `docs/*` (spec, architecture, design, training, nutrition, coaching, schema, roadmap, changelog, handoff); `CLAUDE.md` defers to `AGENTS.md`; expanded `README.md`.
