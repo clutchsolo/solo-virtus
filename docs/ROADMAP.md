@@ -1,60 +1,39 @@
 # Roadmap
 
-Revised 2026-12-07 after ChatGPT's architecture review. Cross-device sync is a **core requirement** and lands in V1.2, not later. Avoid building features in the HTML prototype that V1.2 will immediately replace.
+Approved release plan (`MASTER_SPEC.md` §7, `DECISIONS.md` AUTH-1). Release allocation: basic functionality in V1.2, advanced depth later. Unfinished features use feature flags or a clear "not available" state.
 
 | Version | Theme | Status |
 |---|---|---|
-| V1.0 | HTML prototype (`index.html`) | Live |
-| **V1.1** | Minimal stabilization of the prototype | **Implemented, awaiting owner test + approval** (branch `fix/v1.1-stabilization`) |
-| V1.2 | Permanent architecture: React/TS/Vite/Tailwind, IndexedDB, Supabase auth + sync, migration, PWA | Planned — plan in `ARCHITECTURE.md` / `DATABASE_SCHEMA.md` |
-| V1.3 | Performance intelligence | Awaiting ChatGPT specs |
-| V1.4 | Nutrition intelligence | Awaiting ChatGPT specs |
-| V2.0 | Authorized AI integration, advanced coaching | Requires owner approval + cost review |
+| V1.0 | HTML prototype | Superseded |
+| **V1.1** | Stabilization of the prototype | **Released 2026-12-07** (merge `bca168e`); owner phone smoke test pending |
+| **V1.2** | Connected Foundation | **Planning approved**; milestones need individual authorization |
+| V1.3 | Performance and wearable intelligence | Garmin (verified), recovery-v2, progression, PRs, assessments, skill pathways, reviews, analytics |
+| V1.4 | Nutrition intelligence | Validated recipes and food search, scaling, planner, pantry, grocery, hydration enhancements, adaptive suggestions |
+| V1.5 | Connected coaching | Advanced builder and rules, version comparisons, secure direct integration if feasible |
+| V2.0 | Potential native AI | Only with explicit cost approval; backend-only keys |
 
-## V1.1 — Minimal stabilization
+## V1.1 — Stabilization (released)
+Photos moved to IndexedDB; storage-failure banner; unreadable data never overwritten; validated, non-destructive restore with a two-step undo commit; no phantom records; crash fix; configurable phases with an uncovered-date warning; export completeness. Details are in `CHANGELOG.md` and `HANDOFF.md`.
 
-Scope is limited to data safety and correctness. Prioritized:
+## V1.2 — Connected Foundation: milestones M0–M7
 
-1. **P0** Progress photos out of localStorage into IndexedDB (fixes quota failures that block all saving); migrate existing photos automatically, non-destructively.
-2. **P0** Storage failures shown in a persistent banner with an export button; unsaved changes kept in the open tab; unreadable saved data is never overwritten.
-3. **P0** Robust backup validation; non-destructive restore (undo copy kept, photos merged not deleted, failed restore changes nothing).
-4. **P1** Viewing a date no longer creates empty history records; existing empty records hidden.
-5. **P1** Crash fix: workout view crashed when an earlier day had a gap in logged sets.
-6. **P1** Training phases configurable in Settings (replaces hard-coded dates).
-7. **P1** Personal targets/goal removed from code; configurable settings instead.
-8. **P2** Cleared date field falls back to today.
+**Each milestone needs individual approval before implementation.** Each one:
+- is delivered as its own PR from a branch off `main`;
+- names its requirement IDs and acceptance tests (`ACCEPTANCE_CRITERIA.md`);
+- reports limitations, a privacy review and rollback considerations.
 
-Explicitly **out of scope** (V1.2+): PWA, sync, charts, PRs, progression, meal library, recovery rule changes.
+V1.1 remains production until V2 parity, migration, security and owner acceptance are complete (D17).
 
-### V1.1 acceptance criteria
+| # | Milestone | Scope | Exit criteria |
+|---|---|---|---|
+| M0 | Prerequisites and stabilization | V1.1 released ✅; docs finalized (this PR); Node LTS installed (owner); Docker/WSL2 assessed (D12); M1 proposal reviewed | Tooling verified; M1 approved |
+| M1 | Foundation shell and design system | `app/` scaffold, tokens, fonts, icons incl. Double Flow, eight-page responsive shell, navigation (D2), CI | `M1_PROPOSAL.md` acceptance criteria |
+| M2 | Data layer and migration | Dexie schema, repositories and outbox, units, program model (roles, phase prescriptions, versions, snapshots), private program import, V1 importer with ledger, ZIP backup/restore, recovery-v1 and plan parity | A6 tests; V1 plan parity on a synthetic grid. **Prerequisite:** private role mapping and phase-prescription matrix reviewed (A14) |
+| M3 | Authentication, RLS and synchronization | Supabase local (or free dev project), SQL, RLS, RPCs, change feed, conflicts, sign-out security | A3/A4/A8 tests. Then, with owner approval only, configure the existing `solo-virtus` project (D13) |
+| M4 | Train and Today | TR1–TR3, T1–T3 | §3 rows T*, TR* |
+| M5 | Fuel and Recover | F1 basics, hydration, R1–R3 basics, recovery-v1 explanations | §3 rows F1, R* (Q1 resolved) |
+| M6 | Progress, Coach, Schedule, Settings | P1 basics and photos, C1–C3 (schema reviewed, D10), S1–S3 with ICS, SE1–SE3 | §3 rows P1, C*, S*, SE* |
+| M7 | PWA, artwork, release QA, deployment preparation | Service worker and update prompt, artwork (if supplied), owner-phone QA, performance, rollback rehearsal, deploy workflow to the preview path | Release gate; deployment architecture approved (D17) |
 
-- [x] All baseline browser tests (`tests/test_baseline.py`) pass, unchanged from the original app.
-- [x] All stabilization tests (`tests/test_stabilization.py`) pass.
-- [x] Existing `soloVirtus1` data loads unchanged; legacy photos migrate to IndexedDB and are removed from localStorage only after a confirmed write.
-- [x] With the owner's phases entered, `plan()` output for every date across the whole phase calendar (plus margins) is identical to V1.0 (one-off equivalence check, results in `HANDOFF.md`).
-- [x] Exercise prescriptions unchanged.
-- [ ] Owner tests on their phone with a copy of real data (exported backup, kept outside the repo) before merge to `main`.
-
-## V1.2 — Permanent architecture
-
-See `ARCHITECTURE.md` §3–§6 and `DATABASE_SCHEMA.md`. Acceptance (summary):
-
-- Owner signs in on two devices; a record created offline on one appears on the other after reconnect, with no duplicates.
-- V1.0/V1.1 localStorage data and backup files import with identical history.
-- Photos stored privately (IndexedDB locally, private Supabase bucket in the cloud), visible only to the owner.
-- RLS verified by automated tests using a second (non-owner) account.
-- Installable PWA, usable offline, updates without stale-cache breakage.
-- CI (lint, unit, e2e) green; deployed first to a preview path; V1 prototype retained at `/legacy/` for rollback.
-- Supabase project created only after owner approval; free tier.
-
-## V1.3 — Performance intelligence
-
-Double progression, exercise-specific load increments, RIR targets, explainable/adjustable recovery engine (correlated metrics handled), muscle-up skill progression, reusable mobility routines, categorized PRs, bodyweight trend + weekly rate, running history. Specs from ChatGPT.
-
-## V1.4 — Nutrition intelligence
-
-Food database with ingredient quantities, meal library, portion scaling, nutrition history vs targets, weight-gain-rate feedback. Specs from ChatGPT.
-
-## V2.0 — AI integration
-
-Backend function holding API keys; owner approval and cost review required.
+## Later releases
+See the table above. Detailed specs come from ChatGPT before each release: A14 items, recovery-v2 fixtures, PR rules, food-data terms, and Garmin verification.

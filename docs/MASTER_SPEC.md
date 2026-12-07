@@ -1,113 +1,76 @@
-# Master Specification
+> **Status in this repo:** original product contract (approved by ChatGPT + owner, 2026-12-07), imported verbatim below and **not edited**. Approved refinements, decisions D1–D20 and amendments A1–A14 are recorded in `DECISIONS.md`; where they differ, the decision register wins and cites the section here. Technical mechanisms and release allocation in this text were proposals; their approved form is in ARCHITECTURE, DATABASE_SCHEMA, ROADMAP and ACCEPTANCE_CRITERIA.
+>
+> **Privacy rule (unchanged):** this repo is public. The owner's private companion configuration (profile, targets, phase dates, meal templates, UI defaults) is kept outside the repository and entered through private in-app settings. Never copy it here.
+>
+> Requirement IDs (T1, TR2, F3, R1, P2, C3, S1, SE2, …) are referenced by tests and PRs.
 
-Requirements source of truth. **[UNVERIFIED]** = not yet confirmed; **[OPEN]** = owner/ChatGPT decision needed.
+# SOLO Virtus | Master implementation specification
+Version 1.0 · 2026-12-07 · Approved experience direction; engineering validation pending
 
-> **Privacy rule:** this repo is public. Personal profile details, calorie/protein targets, bodyweight goals and personal schedule dates are **not** recorded here. They are private, configurable settings inside the app (and in the owner's git-ignored `private/` notes).
+## 1. Product contract
+Single-owner, mobile-first personal performance PWA; desktop secondary. Balance muscular development, strength, endurance, power, mobility and skill. Roman luxury athletic/performance-lab identity, quiet objective coaching, no guilt, streak pressure, leaderboards or arbitrary aggregate fitness score. Optimize daily use: one-tap meals, quick set entry, resume interrupted sessions, meaningful insights only. Free-first; no paid service, production deployment or destructive migration without owner approval. This specification supersedes conflicting earlier design proposals, not existing verified data or safety fixes. Requirements below are approved experience decisions; technical mechanisms and release allocation are proposed engineering decisions.
 
-## 1. Product
+## 2. Design system
+Tokens: obsidian #10110F, graphite #1E211E, marble #EAE5D9, bronze #C6A66B, olive #788675 (success), terracotta #B76F65 (warning), stone #969B91 (secondary). Calendar secondary colors strength bronze, endurance #829B9D, mobility #9C96B0, recovery olive, nutrition #BA9275, coaching #B3A38B. Never rely on color alone. Proposed fonts Cinzel brand, Cormorant Garamond headings, Inter UI; verify licensing, readability and offline fallbacks. Compact cards, restrained borders, rounded corners, tabular numbers, consistent spacing, touch targets at least 44 CSS px, keyboard/focus support, WCAG AA contrast, reduced motion. No decorative gaps or large artwork banners. Mobile bottom tabs Today/Train/Fuel/Recover/Progress; Coach/Schedule/Settings accessible via secondary navigation; desktop persistent eight-page sidebar. Preserve safe areas and responsive layout at 320–1440+ px. Adjustable artwork intensity, density, motion; original palette remains default. Shared preferences with device-specific layout overrides.
 
-| Item | Value |
-|---|---|
-| Name | SOLO Virtus |
-| Tagline | Strength. Discipline. Excellence. |
-| Repo | github.com/clutchsolo/solo-virtus (public) |
-| Live site | https://clutchsolo.github.io/solo-virtus/ |
-| Users | One (the owner) |
-| Platforms | Mobile and desktop browsers; installable PWA |
-| Budget | $0/month wherever possible; no paid services without explicit approval |
-| Owner coding experience | Beginner — explain decisions in plain language |
+Artwork: approved Today reference supplied separately; detailed bronze Colosseum engraving faded into right of greeting, text legible, no extra vertical space. Progress subtle bronze laurel for meaningful milestones; Coach faded Marcus Aurelius engraving; welcome Pantheon architecture; Train restrained stone texture, Fuel subtle natural texture, Recover clean scientific surfaces. Create standalone optimized local assets, responsive crops, offline cache, no artificial loading delays. Reference mockup is not a production asset or pixel-perfect mandate. Verify rights for any external asset. Double Flow replaces all wheelchair/accessibility mobility symbols; shared component, 24×24 viewBox, stroke currentColor, width 2, round caps/joins, no fill. Path: `M3 8 C6 2 9 2 12 8 S18 14 21 8 M3 16 C6 10 9 10 12 16 S18 22 21 16`. Match Lucide family sizes; active bronze, inactive stone, completed olive, calendar category color.
 
-## 2. Athletic objectives
+## 3. Page requirements and acceptance
+### Today (T)
+T1: Date navigation with historical actuals and future plans; browsing never creates records. Greeting with integrated Colosseum. Adaptive next-action card: morning check-in/training/breakfast; active resume/timer; afternoon remaining meals/activity; evening nutrition/recovery/tomorrow. Keep layout stable; completed items move to completed section. T2: first-open daily dismissible check-in, optional later; energy, soreness, pain, illness, demanding sports, optional stress. Show supported Garmin metrics, timestamp and missing/stale status. T3: configurable reorder/hide modules, recovery, nutrition, bodyweight trend, weekly objectives, coaching, hydration, PRs; meaningful briefing only. One-tap meals, resume workout, access schedule. Acceptance: simulated morning/active/evening states, dismiss/reopen check-in, date change across midnight/timezone, no duplicate meals on rapid taps, no phantom history; module changes persist and device overrides do not overwrite shared settings.
 
-Functional + aesthetic physique combining classical proportions, gymnastics and athleticism:
+### Train (TR)
+TR1: plan/execute/rest/review, date/phase/equipment, exercise prescriptions, expected duration and RIR, substitutions and session modification. Guided and full-session logging share same session; remember last mode. Prefill recommended load (clearly distinguish from actual); RIR each working set, optional warmup guidance/logging separate from working analytics. Add/remove/reorder exercises and sets mid-session, edit prior sets, distinguish prescribed vs performed; temporary changes do not rewrite program. TR2: auto-start rest timer on set completion, per-exercise duration, pause/extend/skip, timestamp-based resume after background/lock, optional sound/vibration where supported. TR3: exercise profile with history, technique/demo expandable, alternatives and progression rationale. Review balanced summary, PRs, recommendations; no invented PR. Unified activity logging for runs/sports/mobility/strength with activity-specific fields. Acceptance: mode switch preserves inputs, offline reload resumes exact session, out-of-order edits safe, duplicate set prevention, timer elapsed based on clock not interval ticks, warmups excluded, complete/edit/delete with explicit confirmation and audit, Garmin duplicate activity reconciliation.
 
-- Functional strength, hypertrophy, cardiovascular endurance, explosiveness, athletic aesthetics
-- Calisthenics proficiency and **muscle-up progression**
-- Sustainable, gradual weight gain toward a personal bodyweight milestone (private setting)
-- **No marathon-specific programming.**
+### Fuel (F)
+F1: calories/protein primary, expandable carbs/fat/fiber and available micros; remaining totals, one-tap staple meals, undo, custom foods/snacks, manual food entry. Flexible staples plus rotating meals; recipes with small images, ingredients, preparation instructions/time, servings, portion scaling, substitutions, batch/portable options. F2: meal planner and grocery list aggregate quantities by normalized ingredient/unit, subtract pantry stock, editable checklist. Hydration daily configurable target and quick log; no supplement tracking. F3: food database/barcode only where feasible/free/licensed, manual fallback; source and raw/cooked state, serving mass, unknown nutrients not zero. F4: consistent baseline target, suggestions on unusually demanding days and missed targets (easy foods/portion increases); baseline change approval. Acceptance: portion scaling and unit conversions verified, ingredient edits do not retroactively change logged meals, grocery subtraction never negative, undo correct, unknown data labeled, offline logging works. Do not embed unverified prototype calorie totals; recalculate from actual labels or authoritative food data.
 
-## 3. Training structure
+### Recover (R)
+R1: Garmin sync on opening and scheduled backend sync where supported; manual sync and entry fallback, last successful time, source and stale/missing indicators. Key metrics expandable: sleep duration/score, readiness, HRV, resting HR, body battery, load, activity and other supported metrics only. R2: recommendation with expandable rationale; overall soreness plus optional muscle-group detail, optional stress, energy, pain/illness, recent sport. R3: baseline scheduled mobility plus adaptive suggestions; guided routines and full checklists, timers/demos, completion logging. R4: meaningful personalized sleep advice, detailed historical comparisons and correlations with sample counts, aligned dates and no causal claims. Acceptance: unavailable Garmin metric not fabricated; manual override provenance; stale data cannot trigger load increase; pain/illness safety gate; correlated signals not counted independently; mobility completion persists; trends omit missing points and show insufficient data.
 
-| Day | Focus |
-|---|---|
-| Mon | Upper-body strength + muscle-up development |
-| Tue | Lower-body strength + core |
-| Wed | Aerobic endurance + mobility |
-| Thu | Upper-body hypertrophy + optional easy run |
-| Fri | Lower-body hypertrophy, explosiveness + core |
-| Sat | Running, conditioning or recreational sports |
-| Sun | Rest + optional mobility |
+### Progress (P)
+P1: balanced six dimensions, selectable time ranges, actual trend data and clear empty states. Strength: max completed load, reps at load, comparable volume, RIR, estimated 1RM labeled; bodyweight and added resistance distinguished. Physique: rolling weight average, optional measurements, monthly photos front/side/back, gallery, side-by-side and adjustable overlay, consistent framing, no attractiveness/body-fat inference. Endurance: distance/duration/pace, HR/elevation/load where supported, distinguish easy/tempo/interval/race/sport and compare like efforts. Power: optional repeatable jump/explosive assessments; mobility: optional repeatable ROM assessments and routine completion (not equivalent to ROM improvement). Skill: customizable pathways and multiple goals. P2: meaningful PRs and subtle laurel; weekly summaries and detailed monthly reviews across training/nutrition/recovery. Acceptance: no fictional values in production; estimated vs measured clearly labeled; photo sync opt-in separately, private access, local-only remains local; comparison controls work; edited/deleted records recompute derived PRs; insufficient sample displays no trend claim.
 
-**Training phases** (e.g. reduced-volume reintroduction, progressive gym, limited equipment — pull-up bar and light dumbbells, full gym) are configured in the app with private dates. Phase dates must never be hard-coded.
+### Coach (C)
+C1: concise recommendations expandable rationale, meaningful only; subtle automatic change explanations. Current strategy, goals, pending decisions, history, program management. Minor bounded adjustments automatic; major changes approval. C2: advanced program builder with custom progression rules, phases, schedules, equipment alternatives, effective dates, version comparisons/restoration; short/medium/long goal hierarchy. Priority changes proposed for approval; stagnation analysis considers adherence, recovery, technique and data sufficiency, not automatic overhaul. C3: manual selected-data check-in export and structured update import initially; secure direct integration later if feasible. Optional important decision/review notifications. Acceptance: proposed changes preview exact diff, validate schema/units/references/effective dates, reject malformed or duplicate updates, approve/decline/defer, audit source and rationale, rollback via new version without rewriting completed workouts. No executable content from imported updates. No direct AI access assumed.
 
-Existing exercise prescriptions are preserved until ChatGPT supplies an approved update (`TRAINING_PROGRAM.md`).
+### Schedule (S)
+S1: weekly default, daily/monthly views; fitness, meal prep, recovery, reviews and optional personal commitments. Flexible time blocks plus exact times, recurring templates/phases/exceptions, desktop drag/drop and mobile tap-to-move. S2: equipment profiles by date with temporary daily overrides; missed workout suggestions (move/shorten/skip), unplanned sports recorded and impact assessed, subtle workload conflict warnings and alternatives; do not cram sessions. Optional session reminders. S3: calendar export only (.ics), no external calendar sync or permissions. Acceptance: recurrence/timezone/DST tests, phase boundaries inclusive and gaps warned, changes preview conflicts and require approval where major, completed sessions immutable, export valid events with stable UID and no private details by default.
 
-## 4. Nutrition
+### Settings (SE)
+SE1: profile, dashboard, appearance, notifications, goals, training, nutrition, recovery, schedule, integrations, privacy/data, advanced expandable sections, version/release notes. Imperial default configurable per metric; canonical units stored and conversion tested. SE2: private account persistent login, optional additional app lock where supported (not substitute for auth); photo sync independently configurable; cloud sync plus manual complete backups and periodic reminders. SE3: skip-capable one-time onboarding; missing phases/goals visibly flagged; brief meaningful release notes. Connection status, last sync, errors, manual retry/disconnect; export JSON and applicable CSV, restore preview/undo, explicit destructive confirmation. Acceptance: settings persist across devices with scoped overrides; sign-out prevents another user reading cached private data; local-only photos not uploaded; export includes all selected records and photos or explicit incompleteness warning; restore validates before mutation, interruption recovery tested; optional lock capability honestly labeled.
 
-- Daily calorie and protein targets, a weekly bodyweight-gain band and meal frequency (three meals) are private settings.
-- Predefined meal logging first; also individual foods, portion adjustment, custom meals, nutrition history.
-- Values editable, labeled as estimates where appropriate, and eventually **calculated from ingredient quantities**.
+## 4. Coaching engine contract
+Deterministic, versioned rules first; no paid AI required. Inputs include prescription, performed sets, RIR, technique feedback, recovery, equipment, schedule, intake completeness and goals. Output decision ID, rule version, evidence IDs/timestamps, confidence/data sufficiency, old/new values, effective date, rationale, permission class, status and reversal link. Minor: recommended working weight, bounded daily intensity/volume reduction, approved temporary equivalent substitutions, mobility/food suggestions. Major: weekly split, permanent exercises, frequency, calorie baseline, goals/priorities, new program; explicit approval mandatory. User can override safe recommendations; never silently escalate load on missing data. Preserve historical decisions and actuals.
 
-## 5. Feature list and release mapping
+Progression: double progression when all prescribed working sets reach upper rep target at appropriate RIR and good technique; upper body +2.5–5 lb, lower +5–10 lb, dumbbells smallest available increment, weighted calisthenics +2.5–5 lb; configurable bounds and equipment increments. Bodyweight progress reps/difficulty; explosive work quality/height/speed, stop when quality deteriorates. If incomplete, maintain or reduce as warranted; no forced progression. Estimated 1RM proposed Epley weight×(1+reps/30), label estimate, limit to comparable low/moderate rep sets, do not equate with actual max; document eligibility. Muscle-up pathway foundation → explosive pull → assisted transition → assisted full movement → unassisted → repeatable mastery; criteria editable and assessment-based, skill before fatigue, optional second exposure replaces pulling volume.
 
-Status vs. the prototype: ✅ present · 🟡 partial · ❌ missing. Release = target version (see `ROADMAP.md`).
+Recovery: proposed nonvalidated heuristics, not medical diagnosis. Sleep ≥7.5h favorable, 6–7.5 caution, <6 significant; score ≥80/65–79/<65; readiness ≥50/25–49/<25; HRV balanced vs unbalanced/persistent abnormal; RHR vs personal baseline within 4/+5–9/+10 bpm; energy 7–10/5–6/1–4; soreness 0–3/4–6/7–10; demanding sports contextual. Group correlated signals (sleep/readiness/HRV etc), require sufficient baseline, do not blindly sum flags. Four states normal, controlled (maintain volume with conservative RIR), reduced (typically 25–40% fewer sets), recovery/rest or assessment. Pain/illness separate gate; concerning symptoms advise stopping and appropriate medical assessment. No auto intensity increase from wearable score. Validate thresholds with owner and fixtures before enabling. Mobility baseline upper 8–10 min, lower 8–12, run 5–10, midweek 10–15, rest day 15–20; adapt without forcing painful ROM.
 
-| Feature | Status | Release |
-|---|---|---|
-| Daily dashboard | ✅ | — |
-| Adaptive workout generation | 🟡 | V1.3 |
-| Equipment-based substitutions | 🟡 whole-table swap | V1.3 |
-| Set / weight / reps / RIR logging | ✅ | — |
-| Previous performance | ✅ | — |
-| Rest timers | ✅ | — |
-| Progressive overload recommendations (double progression) | ❌ | V1.3 |
-| Personal records (categorized) | ❌ | V1.3 |
-| Muscle-up skill progression, mobility routines | ❌ | V1.3 |
-| Nutrition & meal tracking | 🟡 | V1.4 |
-| Custom meal library, portions, ingredient-based values, history | ❌ | V1.4 |
-| Recovery assessment (explainable, adjustable) | 🟡 | V1.3 |
-| Manual Garmin metric entry | ✅ | — |
-| Running / sports tracking | ✅ | — |
-| Bodyweight trends | 🟡 list only | V1.3 |
-| Private progress photos | 🟡 | V1.1 (local), V1.2 (cloud) |
-| Export / restore | ✅ | V1.1 hardened |
-| Configurable training phases | ❌→ V1.1 | V1.1 |
-| AI coaching check-in (clipboard) | ✅ | — |
-| Authentication + cross-device sync | ❌ | **V1.2 (core requirement)** |
-| Installable PWA, offline | ❌ | V1.2 |
-| Direct AI integration | ❌ | V2.0 |
+Nutrition: private configurable starting target, rolling weight average, target gain range. If below range for two weeks with adequate logging, propose +150–250 kcal; above range for two weeks after transient water changes, propose −100–200 kcal; insufficient intake logging first address consistency. No automatic baseline changes. Show uncertainty and avoid exercise calorie double-counting. Hydration target user-configurable, no rigid universal prescription. Reviews generated from actual records, missing data explicitly shown.
 
-## 6. Recovery engine requirements
+## 5. Architecture and data
+Proposed React + TypeScript + Vite + Tailwind, isolated app directory during migration, GitHub Pages base path and SPA routing tested. IndexedDB local-first repository with versioned migrations; Supabase Auth/Postgres/private Storage and server functions where appropriate. Domain logic pure/testable, UI separated from persistence and coaching; no hardcoded owner data. PWA manifest/service worker, versioned static caches, offline shell and last synchronized data; never cache secrets or private network responses indiscriminately. Safe update prompt during active workout. Use stable UUIDs, owner ID, created/updated timestamps, local date/timezone, schema version, revision, deletion tombstone, provenance. Canonical units; preserve original entry units. Suggested entities: owner/profile/preferences/device overrides; goals; equipment/profile periods; exercises/alternatives; program/version/phase/template/prescription; schedule occurrence/exception; session/exercise/set; activity; foods/recipe/version/ingredient/meal log; pantry/grocery/hydration; recovery metric/check-in; mobility routine/completion; bodyweight/measurement/photo metadata; skill/pathway/assessment; decision/update/review; sync outbox and import ledger. Snapshot prescriptions and nutrition at logging time. Derived analytics reproducible from source records.
 
-Inputs: sleep duration, sleep score, Garmin training readiness, HRV status, resting HR + personal baseline, energy, soreness, recent demanding sports, pain/illness.
+Sync: local transaction writes record and durable outbox atomically; idempotency key, retry/backoff, server acknowledgment, revision conflict detection, explicit conflict UI for meaningful concurrent edits; never silently discard completed sets/photos. Tombstones propagate deletes; define retention and cleanup. Per-owner RLS for every table and private storage path, deny anonymous and cross-owner access; service-role keys only server-side; test with two synthetic accounts. Auth session expiry/offline policy, signout/cache isolation, opt-in photo uploads, short-lived authorized URLs, strip unnecessary EXIF. Cloud sync is not backup; export complete portable archive with schema/version/checksums and photo manifest, restore dry-run, atomic staging or recoverable journal, previous undo preserved on failure. Test interrupted migrations and storage quota errors. No personal data, keys, backups or private profile in public GitHub; secret scanning and ignored private directory. Local dev server bind loopback; avoid exposing repository/private files.
 
-- Recommendations are **explainable** (show which rule fired) and **adjustable** (thresholds editable).
-- Never presented as clinically validated.
-- Correlated wearable metrics (e.g. readiness already reflects HRV and sleep) must not be blindly counted as independent fatigue signals.
-- No training increases based solely on wearable metrics.
-- Pain and illness handled separately and always override.
+Legacy migration: inspect actual V1.1 schema and IndexedDB before mapping. Import legacy localStorage/JSON/photos, stable deterministic import IDs with collision handling, validate shape and ranges, retain originals until verified, idempotent repeat, reconcile duplicates, report rejected records, no destructive overwrite. Export waits for photo initialization or clearly warns incomplete. Test real browser migration with synthetic fixtures, no owner records in tests. Maintain rollback plan; old app may not display IndexedDB photos, preserve them.
 
-## 7. Technical decisions (approved 2026-12-07)
+## 6. Integrations
+Garmin: verify official personal API eligibility, terms, endpoints, metrics, rate limits, cost, key expiry and historical access before coding. Do not generate/share key until secure server backend ready. Server-side secret storage, scheduled/on-open requests with throttling, idempotent external activity IDs, timestamp/provenance, retry and error state, manual override/fallback. No promises about readiness, HRV, body battery or other fields until verified. Scheduled sync subject to free-tier scheduler limits; no paid upgrade without approval. Calendar: ICS export only. Coaching: selected-data export with privacy preview, versioned JSON proposal schema, strict validation and human approval; direct connection later only with scoped authorization and tested access, no automatic access from GitHub. Native AI API separate cost; no frontend keys. Food search/barcode and demos subject to licensing/availability, manual fallback. Notifications optional, browser permissions and platform limits; do not promise exact background timer alerts.
 
-React + TypeScript + Vite + Tailwind; IndexedDB local-first persistence; Supabase auth, Postgres, private storage and cross-device sync; GitHub Pages hosting; PWA install + offline; modular configurable training and nutrition engines. Details: `ARCHITECTURE.md`, `DATABASE_SCHEMA.md`.
+## 7. Release plan and gates
+V1.1 stabilization: finish outstanding PR review before merge. Verify export waits for photo init, uncovered phase dates warn, failed restore preserves previous undo and interruption recovery. Review latest SHA, tests, privacy, owner approval; deploy and smoke test. Existing live status not independently rechecked here.
+V1.2 Connected Foundation: design tokens/navigation and basic eight pages, responsive UI, approved artwork when available, offline session/meal/check-in logging, private auth/sync, migration, editable versioned programs, basic calendar and structured coaching import, settings/export. Build in vertical slices: architecture/migration fixtures → auth/RLS/sync → Train and Today → Fuel/Recover basics → Progress/Coach/Schedule/Settings → PWA and release QA. Keep existing usable version until parity and migration verified.
+V1.3 Performance Intelligence: verified Garmin integration, recovery rules, advanced analytics, skill pathways, PRs, assessments and reviews.
+V1.4 Nutrition Intelligence: validated recipes/food search, scaling, planner/pantry/grocery, hydration enhancements, adaptive recommendations.
+V1.5 Connected Coaching: advanced builder/rules, decision version comparisons, secure direct integration if feasible. V2.0 optional native AI with explicit cost approval. Release allocation is proposed; basic functionality in V1.2, advanced depth later. Do not present unfinished features as working; feature flags/clear unavailable states.
 
-## 8. Design
+## 8. Acceptance and QA matrix
+Unit: progression boundary cases, RIR, recovery correlated signals/missing data, weight averages, unit conversion, meal scaling, recurrence, phase gaps, PR eligibility, import validation. Integration: IndexedDB migrations, quota failures, outbox retry/idempotency, concurrent edit/delete, auth expiry, RLS and private storage denial, restore interruption/undo, export completeness, Garmin mocked unavailable/stale/duplicate responses. E2E: first onboarding, phone and desktop layout, guided/full mode switch, offline workout/meal and reload, reconnect two devices, timer background resume, check-in, photo opt-in/out, calendar export, coaching proposal approval/decline/rollback. Accessibility: keyboard, focus, screen reader labels, contrast, reduced motion, touch targets. Browser: actual owner phone Safari/Chrome as applicable and desktop Edge/Chrome; install PWA, offline and background behavior tested explicitly. Performance proposed budget: initial compressed JS ≤250 KB where feasible, optimized lazy assets, no blocking large imagery, log action immediate local feedback; measure on representative mobile, report exceptions. Security: secret scan full diff, synthetic data only, no public photo URL, two-account RLS tests. Release gate: all critical tests pass, no unresolved data loss/privacy blockers, owner acceptance, documented known limitations, backup and rollback tested, independent review of actual diff, explicit merge/deploy approval. Report test commands/results and failures honestly; do not claim unrun tests.
 
-See `DESIGN_SYSTEM.md`.
+## 9. Claude Code handoff instructions
+Read AGENTS.md, CLAUDE.md, existing docs, current branch/status and PR #1 before editing. Reconcile this spec with actual code; report conflicts and missing evidence. Do not overwrite verified V1.1 fixes. Keep private owner configuration outside public repo. First deliver a gap analysis, dependency/architecture decisions, migration plan, feature-to-release mapping, acceptance test matrix and proposed file changes. Do not merge/deploy, configure production Supabase, generate Garmin credentials, purchase services or rewrite history without explicit approval. Finish V1.1 blockers on existing PR and report SHA/tests; wait for review. After approval create separate V1.2 branch from approved main, isolated React app, incremental commits and PRs. Verify Node LTS and tooling; assess local Supabase/Docker needs before installation. Use synthetic fixtures; maintain docs MASTER_SPEC, DESIGN_SYSTEM, PAGE_SPECIFICATIONS, TRAINING_PROGRAM, NUTRITION_PROGRAM, COACHING_ENGINE, ARCHITECTURE, DATABASE_SCHEMA, INTEGRATIONS, ACCEPTANCE_CRITERIA, ROADMAP, HANDOFF, CHANGELOG. Record requirement IDs in tests/PRs. At each milestone report implemented vs deferred, files, tests, screenshots, privacy review, limitations, migration/rollback, next actions. Owner approves major product changes; ChatGPT reviews actual source and coaching rules; Claude implements/tests. No claims of cross-chat automatic synchronization.
 
-## 9. Security & privacy
-
-- Never commit workout, recovery or nutrition records, progress photos, credentials, private backups, or secret environment variables.
-- Personal settings live in the user's data, not in source code or public docs.
-- Supabase: auth, RLS on every table, private storage policies; all records isolated to the owner.
-- Future AI calls via a backend only.
-- Review the full git diff for sensitive information before requesting permission to push.
-
-## 10. Open requirements
-
-- **[OPEN — ChatGPT]** Muscle-up skill progression, mobility routines, double-progression rules and per-exercise increments, PR categories, recovery rule set accounting for correlated metrics. To be supplied in the V1.3/V1.4 phases.
-- **[OPEN — ChatGPT]** Ingredient quantities behind the predefined meals.
-- **[OPEN — owner]** Predefined meal names/values are still in production code; move into private settings in V1.2?
-- **[OPEN — owner]** Older commits on GitHub still contain the previously hard-coded targets and dates. Removing them requires rewriting git history (destructive); recommended to accept rather than rewrite.
-- **[UNVERIFIED]** Units: lb for loads/bodyweight, miles for running (prototype behavior).
-- **[UNVERIFIED]** Week starts Monday for weekly summaries.
+## 10. Open validation items
+Standalone Colosseum/laurel/Marcus/Pantheon assets not yet created; approved dashboard reference only. Verify font and asset licensing, exact mobile visual fit. Garmin API coverage/free limits, Supabase free quotas/scheduler/storage, direct coaching authorization, food database/barcode licensing, app lock and notification support, actual device PWA behavior all unverified. Recovery thresholds are heuristics; validate before automatic application. Meal prototype estimates unverified. Latest PR state and tests require fresh review. No live changes made by this specification. Private companion configuration must not be committed to public repository.

@@ -10,6 +10,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 - Claude Code owns implementation, architecture, tests, database and deployment (see roles in `AGENTS.md`). Do not edit approved prescriptions in `docs/TRAINING_PROGRAM.md` / `docs/NUTRITION_PROGRAM.md` / `docs/COACHING_ENGINE.md` without owner approval.
 - Start each session by reading `docs/HANDOFF.md`; end it by updating `docs/HANDOFF.md` and `docs/CHANGELOG.md`.
+- V2 work happens only in `app/` (it doesn't exist until M1 is authorized) and must never write V1 storage (`soloVirtus1`, IndexedDB `soloVirtus`). Dev servers bind to `127.0.0.1`.
+- Before any push, scan the full diff. The repo folder contains git-ignored private material: `private/`, `solo-virtus-specification/`, `solo-virtus-backups/`. Never `git add -A` blindly.
 
 ## Running the current app
 

@@ -1,73 +1,87 @@
 # Handoff
 
-_Last updated: 2026-12-07 by Claude Code (V1.1 release candidate)._
+_Last updated: 2026-12-07 by Claude Code. V1.1 released; V1.2 docs finalized in a docs PR awaiting review. **No V1.2 application code has been written.**_
 
-## Current progress
+## Current state
 
 | Item | State |
 |---|---|
-| Docs (revised roadmap, V1.2 plan, privacy review) | Committed on `docs/project-foundation` |
-| V1.1 stabilization | Implemented + tested on `fix/v1.1-stabilization` (branched from the docs branch) |
-| Owner local acceptance | 9/9 checks passed with fictional data (no real records logged yet) |
-| Push / PR | Authorized: branch pushed, PR to `main` opened for ChatGPT review. **Not merged, not deployed.** |
-| Supabase | Not configured (plan only) |
+| Production | **V1.1 live** at https://clutchsolo.github.io/solo-virtus/. PR #1 merged as **`bca168e`** (merge commit). GitHub Pages ("deploy from branch", `main` /root) built `bca168e`; the live `index.html` is byte-identical to it. |
+| Owner phone smoke test | **Pending owner confirmation.** Not claimed. |
+| V1.2 docs | Branch `docs/v1.2-final`, PR for review. **Not merged.** |
+| V1.2 implementation | **Not started.** Each milestone needs individual authorization. Next: M1 (`docs/M1_PROPOSAL.md`). |
+| Supabase | The owner has a project named `solo-virtus`. **Not configured** (D13: only after M3 tests + approval). |
+| Garmin | No credentials (D18). |
 
-## V1.1 changes (`index.html`)
+## V1.1 release record (2026-12-07)
 
-1. **Photos → IndexedDB** (`soloVirtus` DB, `photos` store). Existing photos in localStorage are copied automatically and removed from localStorage only after the copy succeeds; the copy uses deterministic ids, so repeating it never duplicates.
-2. **Storage failures**: persistent red banner with "Export backup"; changes stay in the open tab; the browser warns before closing while the banner is visible.
-3. **Unreadable saved data**: the app no longer starts empty and overwrites it. Saving pauses and a "Download raw data" button appears.
-4. **Restore**: `clean()` validates and normalizes every field (numbers, dates, booleans, image data URLs only). A bad file changes nothing and explains why. A valid restore keeps an undo copy ("Undo last restore") and merges photos instead of deleting them. Invalid date keys are skipped and the count is shown before you confirm.
-5. **No empty records**: `day()` is read-only and `day(1)` creates. Old empty records are hidden from history (not deleted).
-6. **Crash fix**: gaps in logged sets (`null`) no longer break the Workout tab.
-7. **Configurable training phases**: Settings → Training phases (name, start, end, equipment, volume). Replaces the hard-coded dates.
-8. **Privacy**: no calorie/protein defaults, the bodyweight milestone is now a setting, and no phase dates remain in the code.
-9. A cleared date field falls back to today; history links escape their date keys.
-10. **Setup reminder**: Today and Workout show "Setup needed" when the selected date is outside every training phase (or none exist). Settings has an opt-out: "Don't warn about dates outside my training phases". Today also lists missing calorie/protein targets and milestone.
-11. **Photo migration hardening**: ids derived from photo content (`legacy-<FNV hash>-<length>`), so re-running after an interruption, or with reordered data, overwrites instead of duplicating. If IndexedDB is unavailable, legacy photos stay in localStorage and remain visible.
-12. **Restore undo is a swap**: Undo stores the current version before switching back, and the button becomes "Redo last restore", so nothing added after a restore is lost.
-13. **Review fix: backup completeness.** `photosReady` holds the IndexedDB load. `backup()`, `addPhoto()`, `delPhoto()` and `restore()` await it. If photo storage failed, export asks for confirmation and says the backup will not include device photos. `idb()` rejects after 8 s or when the open is blocked.
-14. **Review fix: two-step restore/undo commit** (`swapIn()` / `promote()`). (1) Write `meta.pending = {snapshot of current records, appliesTo: hash(new records JSON), state}`. (2) Save the new records to localStorage. (3) `promote()` moves pending into `preRestore`/`restoreState`. If step 2 fails, pending is deleted and nothing else changes. If the tab closes between steps, the next load runs `promote()`: it activates pending only if the saved records' hash matches `appliesTo`, and otherwise discards it.
+**Preflight:**
+- PR head was the reviewed `9d0fd68`, and the merge was pinned to that SHA.
+- The PR contained only the approved 19 files.
+- Working tree clean.
+- Docs work preserved on a separate branch first.
 
-## Owner actions after deploying V1.1 ⚠
+**Checks:**
 
-- **Enter the training phases in Settings.** The app shows a "Setup needed" reminder for any date outside your phases. After your last phase ends, either add an open-ended "Full gym" phase (start date only, Full volume) or tick "Don't warn about dates outside my training phases". The values are in `private/OWNER_PROFILE.md` (git-ignored, on this PC only).
-- Enter the bodyweight milestone in Settings → Targets. Calorie/protein targets already saved in the browser are kept. If they show "—", re-enter them.
-- Export a fresh backup.
+| Check | Result |
+|---|---|
+| Regression suite | **38/38 passed** (`pytest tests -p no:playwright`) |
+| Plan equivalence vs V1.0 | **0 differences in 11,616 cases** (121 dates × 96 scenarios). Compared against a byte-exact copy of the previous `main`. The script stays outside the repo because it contains private dates. |
+| Prescriptions and meals | Byte-identical to V1.0 |
+| Privacy scan of the diff and tracked files | Clean: no private config, backups, photos (only a 1×1 test pixel), credentials or mockups. Date matches were only document dates. |
 
-## Tests completed
+**Live verification:**
+- At 390×844 and 1280×800 in Edge with a fresh profile: page loads, no JS errors, all 7 tabs open, the "Setup needed" reminder appears, and IndexedDB `photos` and `meta` stores are created.
 
-- **Browser suite** (`tests/`, pytest + Playwright on installed Edge, 390×844 viewport): **38/38 pass** on the release candidate (re-run after the review fixes).
-  - Baseline (12): workout logging, previous performance, Wednesday run, nutrition quick/custom/remove, recovery reduce + pain, running, bodyweight/history, timer, export, restore, coaching check-in. **12/12 also pass on the original app.**
-  - Stabilization (20): the original 16 (14 of which fail on V1.0, confirming the bugs) plus 4 release-prep tests (setup reminder, interrupted migration without duplicates, legacy photos kept when IndexedDB is blocked, reversible undo) and 6 review regression tests: export while photos are still loading, export warning when photos are unavailable, date outside all phases, failed restore keeps records and undo state, failed undo keeps state, interrupted restore resolved on the next load. All 6 fail on the reviewed commit `29b5a9e`. The failed-undo test fails there only because that version showed no message (its data handling was already safe). The 6 pass on the fix in 3 consecutive runs.
-- **Bug confirmations on the original app**: the gap-in-sets crash (`Cannot read properties of null (reading 'done')`). After 12 large photos, a meal logged next was lost on reload.
-- **Plan equivalence** (re-run on the release candidate): with the owner's phases entered, `plan()` gave identical output on V1.0 and V1.1 for **11,616 cases** (121 dates from 2026-11-01 to 2027-03-01 × 96 scenarios: recovery states, equipment overrides, dumbbells, session overrides). The script is kept outside the repo because it contains private dates.
-- Exercise tables and predefined meals are byte-identical to V1.0 (hash compared).
-- A Settings screenshot at phone width was checked visually.
-- **Not done**: testing on the owner's actual phone with real data, Safari/iOS, and a real storage quota on a phone.
+**Rollback:**
+1. On GitHub, open PR #1 and click **Revert**, then merge the revert PR. Pages redeploys V1.0.
+2. V1.0 reads the same localStorage. Photos moved to IndexedDB won't show in V1.0, but they are kept and reappear when V1.1 returns.
+3. Export a backup first.
 
-## Unresolved issues / decisions
+## Owner actions (V1.1) ⚠
+1. **Phone smoke test** (checklist in the final report of this session). Report the results so they can be recorded here.
+2. **Enter the training phases** (Settings → Training phases) and **targets** (Settings → Targets) from the private profile.
+   - The progressive phase uses "Max 3 sets": do the lower private set counts by hand (D1).
+   - From the end of the last dated phase, add an open-ended "Full gym" phase.
+3. **Export an initial backup** (Settings → Export all data). Keep it outside the repo folder or in the ignored `solo-virtus-backups/`.
+4. Add the site to the phone's Home Screen.
 
-- **Git history** on GitHub still contains the old hard-coded targets, milestone and phase dates (commits `501134a`, `e3dfa81`). Removing them requires rewriting history with a force push, which is destructive. Recommendation: accept it, since they aren't highly sensitive. **[Owner decision]**
-- The predefined meal names and values are still in the code. They move to user data in V1.2. **[Owner decision]**
-- Recovery flags count correlated metrics (readiness, HRV, sleep) separately. Unchanged pending ChatGPT's V1.3 spec.
-- Node.js is not installed on this PC. It's needed for V1.2.
-- Supabase free-tier terms (pausing, limits) need checking before the project is created.
-- Only the `fix/v1.1-stabilization` PR is needed: it contains the docs commit too.
-- GitHub CLI was installed and authenticated (`gh`) on 2026-12-07; the PR was opened with it.
+## V1.2 documentation (this session)
+- `MASTER_SPEC.md`: approved contract, verbatim, never edited.
+- New files:
+  - `DECISIONS.md`: register of D1–D20, A1–A14 and open clarifications Q1–Q4;
+  - `PAGE_SPECIFICATIONS.md`;
+  - `INTEGRATIONS.md`;
+  - `ACCEPTANCE_CRITERIA.md`;
+  - `M1_PROPOSAL.md`.
+- Rewritten: `ARCHITECTURE.md` (lossless commit-ordered change feed, offline/sign-out security, photos, ZIP backup, rollback after cut-over), `DATABASE_SCHEMA.md`, `DESIGN_SYSTEM.md`, `ROADMAP.md`, `COACHING_ENGINE.md`, `NUTRITION_PROGRAM.md`.
+- Updated: `TRAINING_PROGRAM.md` (V1 baseline kept; V2 model; personalized program private), `AGENTS.md`, `CLAUDE.md`, `README.md`, `.gitignore`.
+- `V1.2_RECONCILIATION_PLAN.md` is kept as a superseded review record, with private prescription details removed.
+- **Private** (git-ignored, not in any commit): `private/V1.2_PROGRAM_APPROVAL.md` holds the approved personalized program changes and the hydration target. The companion config stays outside the repo folder or in the ignored `solo-virtus-specification/`.
 
-## Deployment (after final approval)
+## Tooling (checked 2026-12-07)
 
-1. Merge the PR into `main` on GitHub ("Create a merge commit"). GitHub Pages redeploys `main` automatically, usually within a few minutes.
-2. Open https://clutchsolo.github.io/solo-virtus/ on the phone and hard-refresh. Check that the "Setup needed" card appears.
-3. Enter the phases and targets in Settings, then export a backup.
+| Tool | State |
+|---|---|
+| Git 2.56.1, gh 2.106.1 (authenticated), Python 3.12.10 + pytest/Playwright (Edge) | OK |
+| **Node.js / npm** | **Not installed.** Owner installs Node LTS (ARM64 build). Needed for M1. |
+| Docker | Not installed |
+| WSL | Not installed (`wsl --install` would need admin + reboot) |
 
-## Rollback
+- **Platform:** Windows 11 Home build 26300, **ARM64 (Snapdragon X, 10 cores)**, 15.6 GB RAM, 765 GB free, hypervisor present.
+- **Docker assessment (D12):**
+  - Docker Desktop for Windows on Arm is officially **Early Access** and needs WSL 2.
+  - RAM meets Docker's 8 GB minimum.
+  - Whether Supabase's local images run on Windows ARM64 is **unverified**.
+  - Recommendation: before M3, try WSL 2 + Docker Desktop (owner-run, nothing automatic). If the Supabase local stack fails, use a separate free dev cloud project with synthetic data (D12). M1 and M2 don't need Docker.
 
-- On GitHub, open the merged PR and click **Revert**, then merge the revert PR. Pages redeploys the previous version.
-- Data stays safe on rollback: V1.0 reads the same localStorage key and ignores the new `settings` field. Photos moved to IndexedDB would not show in V1.0, but they are not deleted and reappear when V1.1 returns. Export a backup before rolling back.
+## Open items
+- Q1–Q4 in `DECISIONS.md` (Q2–Q4 needed before M1).
+- A14 items (role mapping and phase-prescription matrix before M2; coaching schema before M6; others before V1.3).
+- Supabase limits to be re-verified before production configuration. Garmin endpoints, metrics and limits unverified.
+- Old git history still contains early hard-coded personal values (owner accepted; no history rewrite).
 
-## Recommended next steps
-
-1. ChatGPT reviews the PR; owner gives final approval; merge and deploy as above.
-2. Next assignment: V1.2 scaffold (install Node LTS; Vite + React + TS + Tailwind project in a `app/` folder; Dexie schema; legacy importer with parity tests). Use the Supabase local stack only, with no production project yet.
+## Next steps
+1. Owner: phone smoke test + V1.1 setup + backup; install Node LTS.
+2. ChatGPT reviews the docs PR and `M1_PROPOSAL.md`. Owner answers Q2–Q4 and authorizes M1.
+3. After approval: merge the docs PR, then branch `feat/v1.2-m1-foundation` from `main`.
