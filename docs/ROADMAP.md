@@ -5,7 +5,7 @@ Revised 2026-12-07 after ChatGPT's architecture review. Cross-device sync is a *
 | Version | Theme | Status |
 |---|---|---|
 | V1.0 | HTML prototype (`index.html`) | Live |
-| **V1.1** | Minimal stabilization of the prototype | **In progress** (branch `fix/v1.1-stabilization`) |
+| **V1.1** | Minimal stabilization of the prototype | **Implemented, awaiting owner test + approval** (branch `fix/v1.1-stabilization`) |
 | V1.2 | Permanent architecture: React/TS/Vite/Tailwind, IndexedDB, Supabase auth + sync, migration, PWA | Planned — plan in `ARCHITECTURE.md` / `DATABASE_SCHEMA.md` |
 | V1.3 | Performance intelligence | Awaiting ChatGPT specs |
 | V1.4 | Nutrition intelligence | Awaiting ChatGPT specs |
@@ -28,11 +28,11 @@ Explicitly **out of scope** (V1.2+): PWA, sync, charts, PRs, progression, meal l
 
 ### V1.1 acceptance criteria
 
-- [ ] All baseline browser tests (`tests/test_baseline.py`) pass, unchanged from the original app.
-- [ ] All stabilization tests (`tests/test_stabilization.py`) pass.
-- [ ] Existing `soloVirtus1` data loads unchanged; legacy photos migrate to IndexedDB and are removed from localStorage only after a confirmed write.
-- [ ] With the owner's phases entered, `plan()` output for every date across the whole phase calendar (plus margins) is identical to V1.0 (one-off equivalence check, results in `HANDOFF.md`).
-- [ ] Exercise prescriptions unchanged.
+- [x] All baseline browser tests (`tests/test_baseline.py`) pass, unchanged from the original app.
+- [x] All stabilization tests (`tests/test_stabilization.py`) pass.
+- [x] Existing `soloVirtus1` data loads unchanged; legacy photos migrate to IndexedDB and are removed from localStorage only after a confirmed write.
+- [x] With the owner's phases entered, `plan()` output for every date across the whole phase calendar (plus margins) is identical to V1.0 (one-off equivalence check, results in `HANDOFF.md`).
+- [x] Exercise prescriptions unchanged.
 - [ ] Owner tests on their phone with a copy of real data (exported backup, kept outside the repo) before merge to `main`.
 
 ## V1.2 — Permanent architecture
