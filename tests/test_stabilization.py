@@ -267,3 +267,72 @@ def test_cleared_date_falls_back_to_today(page):
     page.dispatch_event("#date", "change")
     assert page.input_value("#date") != ""
     assert "undefined" not in page.inner_text("#view")
+
+
+# ---- release preparation ----
+
+def test_setup_reminder_until_configured(page):
+    text = page.inner_text("#view")
+    assert "Setup needed" in text and "No training phases set" in text
+    assert "Missing: daily calorie target, daily protein target, bodyweight milestone" in text
+    go(page, "Workout")
+    assert "No training phases set" in page.inner_text("#view")
+    go(page, "Settings")
+    for label, value in [("Calories", "2500"), ("Protein g", "120"), ("Bodyweight milestone", "160")]:
+        commit(page.locator("label", has_text=label).locator("input"), value)
+    page.click("button:text-is('Add phase')")
+    go(page, "Today")
+    assert "Setup needed" not in page.inner_text("#view")
+    go(page, "Settings")
+    page.click("button:text-is('Remove')")
+    page.locator("label", has_text="I don't need training phases").locator("input").check()
+    go(page, "Workout")
+    assert "Setup needed" not in page.inner_text("#view")
+
+
+def legacy(*srcs):
+    return {"days": {}, "photos": [{"date": MON, "src": s} for s in srcs], "targets": {}}
+
+
+def photo_count(page, n):
+    go(page, "Progress")
+    page.wait_for_function(f"document.querySelectorAll('#view img').length === {n}")
+    page.wait_for_timeout(300)
+    assert page.locator("#view img").count() == n
+
+
+def test_interrupted_photo_migration_does_not_duplicate(page):
+    a, b = "data:image/png;base64,AAAA", "data:image/png;base64,BBBB"
+    seed(page, legacy(a, b))
+    page.wait_for_function(f"JSON.parse(localStorage.getItem('{KEY}')).photos.length === 0")
+    # Simulate the tab closing after the IndexedDB copy but before localStorage was updated
+    # (legacy photos still present, even in a different order): migration must not duplicate.
+    seed(page, legacy(b, a))
+    page.wait_for_function(f"JSON.parse(localStorage.getItem('{KEY}')).photos.length === 0")
+    photo_count(page, 2)
+
+
+def test_legacy_photos_kept_when_photo_storage_unavailable(page):
+    page.context.add_init_script("indexedDB.open = () => { throw new Error('blocked') }")
+    seed(page, legacy("data:image/png;base64,AAAA"))
+    photo_count(page, 1)
+    assert "Photo storage is unavailable" in page.inner_text("#view")
+    assert len(stored(page)["photos"]) == 1  # not removed from localStorage
+
+
+def test_undo_restore_is_reversible_and_keeps_later_changes(page, tmp_path):
+    log_meal(page, MON)
+    restore_file(page, tmp_path, {"days": {NEXT_MON: {"weight": 151}}})
+    page.wait_for_function(f"!!JSON.parse(localStorage.getItem('{KEY}')).days['{NEXT_MON}']")
+    log_meal(page, NEXT_MON, 1)  # change made after the restore
+    go(page, "Settings")
+    page.click("button:text-is('Undo last restore')")
+    page.wait_for_function(f"!!JSON.parse(localStorage.getItem('{KEY}')).days['{MON}']")
+    assert list(stored(page)["days"]) == [MON]
+    page.reload()  # state survives reload
+    go(page, "Settings")
+    page.click("button:text-is('Redo last restore')")
+    page.wait_for_function(f"!!JSON.parse(localStorage.getItem('{KEY}')).days['{NEXT_MON}']")
+    s = stored(page)
+    assert MON not in s["days"] and s["days"][NEXT_MON]["foods"][0]["name"] == "Chicken rice bowl"
+    assert page.is_visible("button:text-is('Undo last restore')")
