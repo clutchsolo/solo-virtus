@@ -334,7 +334,7 @@ The M2a criteria are implemented in PR M2a. The M2b criteria are tests to write 
 | ID | Part | Criterion |
 |---|---|---|
 | M2-01 | a | Schema v1 stores and indexes as declared. A test-only v2 upgrade preserves 100% of v1 rows. A throwing upgrade leaves the database at v1 with its data intact. |
-| M2-02 | a | The program schema rejects (path + reason): unknown references; overlapping or gapped phases; unilateral targets without `per`; RIR on power, skill, core, carry or mobility; inverted ranges; unknown units; duplicate keys; substitution to self; replacement sets above the replaced prescription. ≥ 40 cases. |
+| M2-02 | a | The program schema rejects (path + reason): unknown references; overlapping or gapped phases; unilateral targets without `per`; RIR on power, skill, core, carry or mobility; inverted ranges; unknown units; duplicate keys; substitution to self; optional replacement work whose **minimum** sets exceed the replaced prescription's sets in a phase (at run time the replacement is also capped at the sets actually present). ≥ 40 cases. |
 | M2-03 | a | Resolver: inclusive boundaries, open end, uncovered date → no phase; missing phase entry → not prescribed; optional items excluded unless chosen; role-class and override effort; equipment and unconfirmed-support reporting; substitution keeps set count, uses its own target or `needs_target`; skill replacement never exceeds the prescribed sets and never increases total sets. Includes property tests over randomized synthetic programs. |
 | M2-04 | a | Units round-trip exactly. `null` ≠ 0. Load modes as in §1.6 (assisted is separate from added load). |
 | M2-05 | a | A repository write persists (new connection) with its outbox op, revision entry and counter increment. |

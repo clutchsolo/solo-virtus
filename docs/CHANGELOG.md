@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### V1.2 M2a — local data layer and program model (branch `feat/v1.2-m2-data-layer`, PR pending review)
+- **Dependencies** (exact pins, verified signatures, 0 vulnerabilities): dexie 4.4.7, zod 4.6.7, uuid 14.0.3, and fake-indexeddb 6.2.8 (dev).
+- **Local database:**
+  - profile registry and `sv2-p-<profileId>` databases (no automatic binding, A15);
+  - schema v1 with explicit `update-required`, `blocked` and `versionchange` handling (A23);
+  - repository with atomic writes, revision compare-and-set, history, tombstones and an outbox that isn't sent (A24);
+  - canonical units and R11 load conventions.
+- **Program model:**
+  - `solo-virtus-program` v1 zod contract with referential and phase checks;
+  - immutable content-hashed versions, stable exercise identities and effective dates (A16);
+  - preview → confirm with stale-preview detection (A21);
+  - resolver (phases, effort by role, optional work, equipment, substitutions, skill replacement, conditioning, mobility) and frozen snapshots.
+- **Settings → Data → Import program**, lazy-loaded (initial JS 73.0 KB gzip).
+- **Tests:** 103 unit (including 61 invalid program variants, 9,000 randomized resolver cases and fault injection at every write step) and 5 new end-to-end tests (import flow, stale preview across tabs, V1 storage untouched, keyboard, axe).
+- **CI:** privacy gate (no private paths, no fixtures in the build), `npm audit`, registry signatures.
+
 ### Docs — AUTH-4: M2 planning finalized, M2a authorized
 - Recorded AUTH-4 in `DECISIONS.md`: O-1…O-10 approved with safeguards; amendments **A15–A24**; generic training reconciliation outcomes R1–R13; conservative legacy alias rules.
 - `M2_PROPOSAL.md` revised:
