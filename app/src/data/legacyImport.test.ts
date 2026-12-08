@@ -185,7 +185,7 @@ describe('interruption and resume (M2-13)', () => {
       expect((await kit.db.import_ledger.get(ledger!.id))!.status).toBe('complete');
       kit.db.close();
     }
-  });
+  }, 30_000); // many full import/resume cycles: ≈ 2.5 s locally, slower on CI runners
 
   it('a storage-full error stops cleanly (no partial chunk) and the import can resume', async () => {
     let full = true;
