@@ -48,9 +48,26 @@ Each report covers:
 
 ## 4. Cross-cutting tests (V1.2)
 
-**Data and migration (A6), M2:**
+**Local data layer (M2a; full list: `M2_PROPOSAL.md` §6, M2-01…M2-09, M2-25…M2-32):**
+- Fault injection at each logical step leaves a logical dump identical to before.
+- Cross-connection compare-and-set conflict.
+- Profile isolation and no automatic binding (A15).
+- Immutable, content-hashed program versions; idempotent re-import; renames preserve history (A16).
+- Stale-preview rejection (A21).
+- `update-required`, `blocked` and `versionchange` states (A23).
+- Tombstones without resurrection (A24).
+- Unilateral targets and load conventions.
+
+Equality is **logical** (records and blobs), never physical IndexedDB bytes.
+
+**Data and migration (A6), M2b:**
 - Repeated import yields identical results.
-- Conflicting legacy records are kept and logged.
+- Conflicting legacy records are quarantined: inactive, never double-counted, no unique-key violation (A17).
+- Original source bytes are preserved exactly (SHA-256 re-check, A18).
+- Undo import keeps later-edited and referenced rows, leaves no orphans, and is resumable (A19).
+- Malicious archive suite (A20): limits, traversal, duplicates, ratio, media type, manifest.
+- Consistent export under concurrent writes; stale preview invalidated (A21).
+- Undo restore preserves later records and has a redo point (A22).
 - Invalid legacy records are rejected with reasons.
 - Interrupted migration resumes.
 - Quota errors.
@@ -58,7 +75,7 @@ Each report covers:
 - V1.0 and V1.1 JSON backups.
 - ZIP restore, undo and interruption.
 - **Rollback rehearsal after new V2 records exist** ("Export for V1" → V1 restore), M7.
-- V1 storage byte-identical before and after every V2 operation.
+- V1 storage logically identical (all keys and values) before and after every V2 operation.
 
 **Sync (A3), M3:**
 - Concurrent out-of-order commits never skipped by the change feed (two DB sessions, delayed commit).

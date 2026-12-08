@@ -89,6 +89,71 @@ M1 received **conditional approval**, pending the accessibility correction below
 - The matrix stays private. Its JSON is a structured reference, not a production schema. Discrepancies are reported, never silently changed: R1–R13 in the private reconciliation and `M2_PROPOSAL.md` §2.5.
 - **M2 planning is authorized. M2 implementation is not.** Proposal decisions O-1…O-10 are pending.
 
+## AUTH-4: M2 reconciliation and M2a authorization (owner + ChatGPT, 2026-12-07)
+
+**What AUTH-4 approves:**
+- PR #4 planning (revised);
+- O-1…O-10;
+- R1–R13;
+- conservative legacy exercise mappings;
+- amendments A15–A24;
+- **implementation of M2a only**.
+
+**Still not authorized:** M2b, deployment, Supabase, Garmin and later milestones. Full text of the decisions: `M2_PROPOSAL.md` §1–§7.
+
+**Decisions O-1…O-10** (with safeguards):
+
+| ID | Decision |
+|---|---|
+| O-1 | Profile registry and `sv2-p-<profileId>` databases; binding only per A15 |
+| O-2 | Minimal Data screen. M2a has the program-import interface only. |
+| O-3 | dexie 4.4.7, zod 4.6.7, uuid 14.0.3, fake-indexeddb 6.2.8 (dev) approved in principle; verify before installing. fflate 0.8.3 deferred to M2b. No Dexie Cloud. |
+| O-4 | Restore: Merge by default; Replace with typed confirmation (A17, A19–A24) |
+| O-5 | Original legacy photo bytes kept locally; sync off by default; EXIF/location stripped on upload copies only |
+| O-6 | Only V1 Sports/Walk 0 miles → unknown distance, with source value and provenance kept |
+| O-7 | `solo-virtus-program` v1; the owner's file is generated privately; public fixtures synthetic |
+| O-8 | Training reconciliation R1–R13 (below) |
+| O-9 | Current GitHub Pages behavior temporarily accepted; no serving changes before M7; the unbuilt `app/` path isn't a supported app |
+| O-10 | Two independently reviewed PRs, M2a then M2b |
+
+**Amendments A15–A24:**
+
+| ID | Amendment | Where |
+|---|---|---|
+| A15 | **Explicit account binding:** a local profile is never bound automatically. Binding and upload need explicit owner confirmation (M3). Cross-account binding, access and upload are prevented. Profile isolation is not encryption. | ARCHITECTURE §6 |
+| A16 | **Immutable program versions:** stable exercise identities are separate from version content. Changed content creates a new version; identical content is idempotent. Canonical content hash, effective dates. Renames don't alter history or snapshots. | DATABASE_SCHEMA §3, M2_PROPOSAL §1.5 |
+| A17 | **Migration conflict integrity:** conflicting incoming records are quarantined (inactive, never double-counted, no unique-key violations), with both versions and their provenance kept. Conflict identity is deterministic. | ARCHITECTURE §10, DATABASE_SCHEMA §7 |
+| A18 | **Exact source preservation:** the original legacy bytes are stored. Any reconstruction must reproduce the original SHA-256, and preservation is never claimed without verification. | ARCHITECTURE §10 |
+| A19 | **Safe import undo:** accounts for later edits, references and dependents. No orphans. Retained rows are explained. Outbox-aware, resumable, idempotent. | ARCHITECTURE §10 |
+| A20 | **Backup security:** size, decompressed-size, entry-count, compression-ratio, path, duplicate, manifest, version, entry, media-type and reference checks before any write. SHA-256 ≠ authenticity or encryption. | ARCHITECTURE §8 |
+| A21 | **Consistent snapshots:** export in one read transaction. Import and restore previews are invalidated when data changes before confirmation. | ARCHITECTURE §8, §10 |
+| A22 | **Non-destructive restore undo:** preview the affected rows; snapshot the current state (redo point); never silently discard later records. | ARCHITECTURE §8 |
+| A23 | **Database version compatibility:** no read-only promise for newer databases. Explicit update-required, blocked and versionchange states. Never reset automatically. | ARCHITECTURE §4.1 |
+| A24 | **Sync compatibility:** imports, restores and undos are revisioned writes with outbox ops and tombstones, so there is no resurrection or cross-account transfer. A backup's profile/owner id is provenance, not authorization. The commit-ordered change feed (A3) is retained. | ARCHITECTURE §5 |
+
+**Training reconciliation (generic summary; values are private):**
+- **R1 rests:** exercise-specific rests from the verified V1.1 program restored for seven exercises.
+- **R2 effort:**
+  - RIR per phase only for primary, secondary and accessory roles;
+  - quality-based effort for power and skill; controlled effort for core; posture/grip quality for carry; controlled range for mobility;
+  - per-prescription overrides supported.
+- **R3 laterality:** explicit per-side targets. One unilateral set covers both sides.
+- **R4 substitutes:** a substitute keeps the slot's sets and uses its own target, rest and effort, or needs owner input. Not PR-equivalent.
+- **R5 substitution catalogue:** expanded, with practical (not equivalent) alternatives.
+- **R6 roles:** roles belong to prescriptions.
+- **R7 equipment:** catalogue and profiles. Supports aren't assumed. A per-hand dumbbell limit is an editable attribute.
+- **R8 skill pathway:** manual advancement only. Optional skill sets replace an equal number of a named prescription's sets.
+- **R9 mobility:** a weekday mobility schedule.
+- **R10 conditioning:** per-phase run eligibility and typed sessions.
+- **R11 load conventions:** generic rules in `M2_PROPOSAL.md` §1.6.
+- **R12–R13:** approved dates and set counts retained.
+
+**Legacy aliases:**
+- conservative mapping;
+- bodyweight legacy names that may correspond to loaded variants stay distinct and are linked as related;
+- context must agree;
+- ambiguous names stay legacy-only.
+
 ## Open clarifications
 
 | ID | Question | Status |

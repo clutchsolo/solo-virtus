@@ -1,527 +1,378 @@
 # M2 Proposal — Data layer, program model, V1 migration and backups
 
-_Status: **PROPOSED, planning only** (AUTH-3, 2026-12-07). **M2 implementation is not authorized.** For ChatGPT review and owner approval._
-_Builds on `ARCHITECTURE.md` §4–§10 and `DATABASE_SCHEMA.md` §2–§8 (approved in principle). Where this document refines them, the change is marked **[REFINES]** and listed in §9._
+_Status: **APPROVED (AUTH-4, 2026-12-07).**_
+- **M2a** (data layer and program model) is **authorized**.
+- **M2b** (V1 migration, backup/restore, parity, full Data screen) is **planned but not authorized**.
 
-**Privacy.** Every example here is **synthetic**. The owner's matrix was reconciled privately (`private/M2_TRAINING_MATRIX_RECONCILIATION.md`, git-ignored); findings are cited here only as R1–R13.
+_This revision applies AUTH-4: decisions O-1…O-10 approved with safeguards, amendments **A15–A24**, and the training reconciliation outcomes R1–R13. It builds on `ARCHITECTURE.md` and `DATABASE_SCHEMA.md`, which were updated in the same change._
 
-**Requirement and decision IDs:** A3–A7, A13, A14, D1, D3, D4, D8, D9, D14, D15, D19, D21; spec §3 TR1/TR3, F1, R1–R3, P1, C1/C2, SE1–SE3; §5 Legacy.
+**Privacy.** Every example is **synthetic**. The owner's matrix, reconciliation and program file live in the owner's private directory **outside the repository**. Public docs describe reconciliation outcomes only in generic terms.
+
+**IDs:** A3–A7, A13–A24, D1, D3, D4, D8, D9, D14, D15, D19, D21; spec §3 TR1/TR3, F1, R1–R3, P1, C1/C2, SE1–SE3; §5 Legacy.
 
 ---
 
 ## 0. Summary
 
-M2 builds the **local data foundation** inside `app/`. It adds no login, no sync and no deployment:
-
-1. **An account-ready IndexedDB database** (Dexie), with versioned migrations, stable ids, canonical units, provenance, revisions and an outbox ready for M3. Everything is written through one repository layer in atomic transactions.
-2. **A typed program model**:
-   - exercises, roles, equipment, phases, session templates and phase-specific prescriptions;
-   - effort targets (RIR or movement quality), substitutions, progression models, skill pathways, mobility routines, conditioning options;
-   - immutable program versions and prescription snapshots.
-
-   It's loaded from a **private program file** the owner imports locally.
-3. **A non-destructive V1 importer**:
-   - it reads V1 JSON backups only;
-   - it produces a dry-run report and needs confirmation;
-   - a deterministic-id ledger makes it resumable and undoable;
-   - original source data is preserved.
-4. **ZIP backups**:
-   - a SHA-256 manifest;
-   - restore preview;
-   - transactional restore with a pre-restore snapshot;
-   - legacy JSON accepted.
-5. **Domain parity**: V1 `plan()` and recovery-v1 ported as pure functions and proven equal to V1.1 on a synthetic grid.
-6. **A minimal Settings → Data screen** for the operations above (import, backup, restore, storage status). This is the only UI in M2.
+| Part | PR | What it delivers |
+|---|---|---|
+| Local data foundation | **M2a** | IndexedDB (Dexie), profile registry, versioned schema, update-required handling, stable ids, canonical units, a repository-only write path in atomic transactions, revision compare-and-set, provenance, record history, tombstones, a local outbox (not sent) |
+| Program model and import | **M2a** | Typed `solo-virtus-program` v1 contract (zod), immutable content-hashed program versions, stable exercise identities, dry-run preview with stale-preview detection, idempotent re-import, pure resolver and snapshot builder, a minimal program-import screen |
+| V1 migration | M2b | Read-only V1 JSON import: ledger, conflict quarantine (A17), exact source preservation (A18), dependency-aware undo (A19) |
+| Backup and restore | M2b | ZIP + SHA-256 manifest with archive safety limits (A20), consistent snapshots (A21), non-destructive restore undo (A22) |
+| V1 parity, full Data screen | M2b | TS ports of V1 `plan()` and recovery-v1 proven equal on a synthetic grid; import, backup, restore and storage status |
 
 ---
 
-## 1. Local data architecture
+## 1. Local data architecture (M2a)
 
-### 1.1 Database, scoping and storage
+### 1.1 Profiles and account scoping (O-1, A15, A24)
+- **Local profile registry:** `localStorage['sv2:profiles']` = `[{ profileId, dbName, label, createdAt, boundUserId: null, bindingState: 'unbound' }]`. One database per profile: **`sv2-p-<profileId>`**.
+- **Every row** carries `profile_id`. This is provenance and an isolation key, **not authorization**.
+- **A15:**
+  - M2 implements **no** authentication and **no** binding code path.
+  - At M3, an unbound profile is **never bound automatically** to the account that signs in.
+  - The owner must explicitly confirm before a profile is bound, or before any existing local record is uploaded.
+  - A profile already bound to a different user id can't be opened by another account.
+- **Honest labelling:** browser-local profile isolation **is not encryption** and is no security boundary against someone with access to the browser profile.
 
-- **Library:** Dexie 4 over IndexedDB (§5).
-- **Account scoping before auth exists [REFINES ARCHITECTURE §6]:**
-  - M2 has no login, so there's no user id to name the database `sv2-<user-id>`. Proposal:
-    - a local **profile registry** at `localStorage['sv2:profiles']` = `[{ profileId, dbName, boundUserId: null, createdAt }]`;
-    - the database is named **`sv2-p-<profileId>`** (random UUID).
-  - **At M3:** the first sign-in binds the profile (`boundUserId = auth.uid()`). From then on, the app opens only databases bound to the stored session, which meets A4's sign-out lock by lookup rather than by name. There's no copy step, so no risk of a half-copied database.
-  - **Alternative:** rename at M3 by copying into `sv2-<user-id>`. IndexedDB can't rename databases, so this means a full copy with verification. Not recommended.
-  - **Decision O-1.**
-- **V1 storage is never opened for writing.**
-  - V2 reads V1 data **only from a V1 JSON file** in M2.
-  - Direct same-origin reading of `localStorage['soloVirtus1']` is impossible in M2 anyway: the dev server (`127.0.0.1`) is a different origin from GitHub Pages. It's added at M7, through the same pipeline.
-- **Persistence:**
-  - `navigator.storage.persist()` is requested before the first import or restore.
-  - Settings → Data shows `navigator.storage.estimate()` usage and quota, and whether persistence was granted.
-- **Honest labelling (A4):** browser storage isn't encrypted by SOLO Virtus. The same sentence appears on the Data screen.
+### 1.2 Schema versions and compatibility (A23)
+- **Upgrades:** `db.version(n).stores(...).upgrade(...)`. Upgrades are additive and idempotent. Each version has a fixture test opening data written by version n−1.
+- **Interrupted upgrades:** an upgrade runs inside IndexedDB's version-change transaction. If it throws or is interrupted, the database stays at the old version with its data intact. This is tested.
+- **Opening a database** returns an explicit state:
 
-### 1.2 Schema and migrations
+  | State | Cause | Behavior |
+  |---|---|---|
+  | `ready` | Normal | Use the database |
+  | `update-required` | The database version is newer than this app (`VersionError`) | Stop and show "This data was saved by a newer version. Reload to update." **No read-only promise, no reset, no overwrite.** |
+  | `blocked` | Another tab holds an older connection during an upgrade | Ask the user to close other tabs. Retry. |
+  | `closed-by-other-tab` | `versionchange` received | Close the connection immediately and ask the user to reload |
+  | `error` | Anything else | Report it. Never delete. |
+- **The app never deletes or recreates an incompatible database.**
 
-- `db.version(n).stores({...}).upgrade(tx => ...)`. Upgrades are **additive and idempotent**. Every version ships a fixture: a database created at version n−1 is opened and checked at version n.
-- Each row carries `schema_version` (its row format). Readers accept the current and previous formats; writers always write the current one.
-- A **downgrade guard** applies: if the database version is newer than the app (an older tab or build), the app opens read-only and shows "Reload to update", instead of failing or overwriting.
-- `meta` store: `{ key: 'app', schemaVersion, createdAt, profileId }`.
-
-### 1.3 Stores (M2)
-
-Columns follow `DATABASE_SCHEMA.md` §2.
+### 1.3 Stores (schema version 1, M2a)
 
 **Common columns:**
-- `id`, `owner_id` (null until M3);
+- `id`, `profile_id`, `owner_id` (null until M3);
 - `created_at`, `updated_at`;
-- `revision` (local counter in M2; the server revision arrives in M3), `deleted_at`;
+- `revision` (local, starting at 1), `deleted_at` (tombstone);
 - `schema_version`, `source`, `source_ref`.
 
-**Dated rows** add `local_date`, `tz` and `occurred_at`.
-
-| Group | Store (Dexie indexes) | Notes |
+| Store | Key / indexes | Purpose |
 |---|---|---|
-| System | `meta`, `outbox` (`++seq, op_id, table, row_id`), `import_ledger` (`id, source_sha256, status`), `legacy_sources` (`id, sha256`), `record_revisions` (`id, [table+row_id]`), `restore_snapshots` (`id, created_at`) | `outbox` is **written but not sent** until M3 |
-| Account | `profile`, `preferences`, `device_overrides` (local only) | Private targets live here as data, never in code |
-| Program | `equipment`, `equipment_profiles`, `exercises`, `exercise_aliases` (`id, [legacy_name+context]`), `exercise_alternatives`, `programs`, `program_versions` (`id, program_id, content_sha256`), `phases` (`id, program_version_id, start, end`), `session_templates`, `prescriptions` (`id, program_version_id, session_template_id`), `progression_models`, `skill_pathways`, `mobility_routines`, `conditioning_templates` | See §2 |
-| Training | `sessions` (`id, local_date, status`), `session_exercises` (`id, session_id`), `sets` (`id, session_exercise_id`), `activities` (`id, local_date, kind`), `mobility_completions` | Stores and repositories only; no logging UI until M4 |
-| Fuel | `meal_logs` (`id, local_date`) | Legacy estimates (D9). Food database and recipes come later. |
-| Recover | `checkins` (`id, &local_date`), `recovery_metrics` (`id, local_date, metric`) | |
-| Progress | `bodyweights` (`id, &local_date`), `photo_meta` (`id, local_date, sha256`), `photo_blobs` (`id`) | `photo_blobs` local only; `sync_mode = local` (A7) |
+| `meta` | `key` | Profile metadata, `change_counter` (preview staleness, A21), schema info |
+| `outbox` | `++seq, &op_id, [table+row_id]` | One op per write (`upsert` or `delete`), with base/new revision and the row payload. **Not sent in M2.** |
+| `record_revisions` | `id, [table+row_id], recorded_at` | The prior row version before every update or delete |
+| `programs` | `id, &key` | Program identity |
+| `program_versions` | `id, program_id, &[program_id+content_sha256], effective_from` | **Immutable** validated program content (a document), its hash, effective date, import seq |
+| `exercises` | `id, &key` | **Stable exercise identity** across versions (A16). The current display name; historical names live in each version's content. |
+| `skill_stage_log` | `id, pathway_key, recorded_at` | Manual stage tracking (append-only) |
+| `sessions` | `id, local_date, status` | Planned or started sessions with a **frozen `prescription_snapshot`**. M2a only stores snapshots; there's no logging UI. |
 
-`exercise_aliases`, `legacy_sources`, `record_revisions`, `restore_snapshots`, `progression_models` and `conditioning_templates` are **new** relative to DATABASE_SCHEMA §3 **[REFINES]**.
+**Program content as an immutable document [REFINES DATABASE_SCHEMA §3]:**
+- Phases, templates, prescriptions, substitutions, effort tables, equipment, mobility and conditioning are stored **inside the version's validated content**. They are not spread across mutable tables.
+- Each version is therefore immutable by construction, and identical to the reviewed file.
+- Only identities (`programs`, `exercises`) are separate rows.
+- A later program editor (M6) produces new versions; it never edits existing ones.
 
-### 1.4 Stable identifiers
-
-| Record origin | Id |
+### 1.4 Identifiers
+| Origin | Id |
 |---|---|
-| Created in the app | **UUID v7** (time-ordered) |
-| Imported from V1 | **UUID v5** of `legacy:v1:<kind>:<natural key>` (§3.3) |
-| Imported from a program file | **UUID v5** of `program:<programKey>:<kind>:<stable key>`, e.g. `program:main:exercise:bench-press-synthetic` |
+| Created in the app | UUID v7 |
+| Program identity | UUID v5 of `program:<programKey>` |
+| Exercise identity | UUID v5 of `exercise:<programKey>:<exerciseKey>`: stable across versions and renames |
+| Program version | UUID v5 of `program-version:<programKey>:<content_sha256>`: identical content → identical id (idempotent) |
+| Version-specific items (prescriptions, phases …) | Their `key` within the immutable version content. The pair (version id, key) is unique. |
+| V1 legacy import (M2b) | UUID v5 of `legacy:v1:<kind>:<natural key>` |
 
-- The program file's readable keys stay as `key` fields. Ids never change when names change. Re-importing the same file yields the same ids.
-- UUID v5 uses a fixed, published project namespace UUID (generated once, committed as a constant).
+The project namespace UUID is a published constant.
 
-### 1.5 Canonical units
+### 1.5 Canonical content hash and effective dates (A16)
+- **`content_sha256`:** the SHA-256 of the **canonical JSON** of the validated file. Canonical JSON means:
+  - object keys sorted;
+  - no insignificant whitespace;
+  - numbers in JSON shortest form;
+  - array order preserved, since order is meaningful.
 
-- Stored canonically: **kg, m, s, ml, g, kcal**.
-- The original is kept as `entry_value` + `entry_unit`, so 135 lb is displayed as 135 lb, never 134.99.
-- Display units are per metric (imperial default, A10).
-- Conversions are pure, unit-tested functions. Round-trip tests cover every unit pair at boundary values.
+  Formatting differences don't create new versions.
+- **`effective_from`** (local date, chosen at import, default today) decides which version applies to a date:
+  - the version with the greatest `effective_from` ≤ date wins;
+  - ties go to the later import.
+- **Earlier versions stay unchanged** for earlier dates and for history. Session snapshots never change.
+- **Re-importing** the same content (same hash) is a **no-op**, even if that content is an older version. Nothing is reactivated.
 
-**Load kinds** (per exercise):
-- `external` (barbell or machine);
-- `per_hand` (dumbbells, carries);
-- `added` (weighted calisthenics; 0 allowed);
-- `assisted` (negative assistance);
-- `bodyweight` (no load field).
+### 1.6 Canonical units and loads (R11)
+- **Units:** values are stored canonically in kg, m, s (ml, g, kcal later), with the original `entry_value` + `entry_unit` kept for exact display. `null` = unknown; `0` = an explicitly recorded zero.
+- **Load conventions** (set per exercise; generic rules):
 
-`null` always means **unknown**, never 0 (D9, F1).
+  | Mode | Meaning |
+  |---|---|
+  | `barbell_total` | Total including the bar |
+  | `per_dumbbell` | Load of one dumbbell |
+  | `per_hand` | Load in each hand (carries) |
+  | `working_hand` | Load in the working hand (one-sided carry) |
+  | `added` | Added external load; 0 valid when recorded |
+  | `assisted` | **Separate assistance amount**, never a negative load |
+  | `bodyweight` | No load field |
+  | `machine` | Displayed stack or pin value, with machine context |
+  | `pending` | Not yet specified; the exercise can't be logged with a load until it's set |
 
-### 1.6 Atomic writes
+  **No starting loads are inferred.** "Last time" prefill is an M4 UI feature, not a recommendation (D4).
 
-- **The repository is the only write path** (`app/src/data/repo/`). The UI and domain code never touch Dexie.
-- Each logical write is **one `rw` transaction**. It covers the record(s), the `outbox` entry, a `record_revisions` entry when a completed record is edited, and the `import_ledger` update where relevant.
-- **Rule:** no non-IndexedDB `await` inside a transaction. Dexie transactions auto-commit when control leaves IndexedDB. So hashing, ZIP decoding and image decoding all happen **before** the transaction opens; tests enforce this.
-- **Failure handling:** any thrown error aborts the whole transaction, and the UI reports "Not saved" with the reason. Quota errors are surfaced, never swallowed.
-- **Concurrency between tabs:** `revision` compare-and-set on update (`where id and revision = expected`). A mismatch raises a conflict instead of a lost update. M3 extends this to the server.
+### 1.7 Atomic writes, compare-and-set, history, tombstones
+- **The repository is the only write path.**
+- **Each logical write is one `rw` transaction**, covering:
+  - the row;
+  - the prior version in `record_revisions` (updates and deletes);
+  - the `outbox` op;
+  - a `meta.change_counter` increment.
 
-### 1.7 Revisions, provenance and immutability (A5, C1/C2)
+  Either all of it commits or none of it does.
+- **No non-IndexedDB `await` inside a transaction.** Hashing and parsing happen before it opens.
+- **Update and delete take `expectedRevision`.** A mismatch (for example a write from another tab) throws `ConflictError`, so there are no lost updates.
+- **Delete = tombstone** (`deleted_at`, revision + 1). Tombstoned rows are never resurrected by a later re-import or restore without an explicit owner action (A24).
+- **Error classification:** quota errors become a `StorageFullError` with a plain message; nothing is partially written.
 
-- **`source`:** `manual` / `legacy_import` / `program_import` / `restore` / `system` (`coach_proposal` and `garmin` come later). **`source_ref`** points to the ledger, program version or restore.
-- **Completed sessions, sets, meal logs and check-ins stay intact.** An explicit owner edit writes the prior row to `record_revisions` (who, when, why) before updating. There are no silent rewrites.
-- **Program versions are immutable once used.** A changed program file creates a new `program_version` with an effective date, and the old one stays.
-- **Prescription snapshots:** `sessions.prescription_snapshot` is frozen when a session starts (M4 uses it). M2 provides the resolver and the snapshot builder, with tests. A snapshot contains:
-  - the program version id and phase id;
-  - per exercise: names, targets, effort, rest and the optional flag, as resolved.
+### 1.8 Sync compatibility (A24)
+- Outbox ops carry `op_id`, `profile_id`, table, row id, base revision and new revision.
+- At M3 they're pushed through the compare-and-set RPCs. The commit-ordered server change feed (A3) remains required.
+- **Imports, restores and undos are ordinary revisioned writes:**
+  - they create outbox ops;
+  - undo creates tombstones;
+  - nothing is hard-deleted.
 
-### 1.8 Sync compatibility (M3)
-
-- **Same column names as the Postgres tables.**
-  - `owner_id` is set server-side.
-  - Tombstones are used (`deleted_at`). There are no hard deletes of synced entities.
-  - `photo_blobs` and `device_overrides` are never synced.
-- **Outbox entries:** `{ op_id (UUID v7), table, row_id, base_revision, payload, created_at }`, written in the same transaction as the record. M3 drains them via `apply_changes`. **M2 sends nothing.**
-- **Imports and restores** create ordinary outbox entries, so imported data syncs once M3 exists. The owner decides when to enable sync (M3).
+  So sync can't resurrect deleted rows or silently drop changes.
+- **A backup's `profile_id` / `owner_id` is provenance only.** Restoring into a different profile requires an explicit review step, and the restored rows take the **current** profile's identity. They never inherit another account's authority.
 
 ---
 
-## 2. Training configuration mapping
+## 2. Training configuration (M2a model; owner values private)
 
-### 2.1 Private program file (import contract)
-
-The owner's matrix JSON is a **reference, not an import contract** (handoff). M2 defines a typed contract, **`solo-virtus-program` v1**:
-- validated with a zod schema;
-- every reference must resolve;
-- phase boundaries are checked;
-- nothing is inferred.
-
-The owner's actual file is produced **privately** (§7, step P2). The repo contains only the schema and **synthetic** example programs.
+### 2.1 `solo-virtus-program` v1 contract (summary)
 
 ```jsonc
 // SYNTHETIC EXAMPLE — not the owner's program
 {
   "format": "solo-virtus-program", "format_version": 1,
-  "program": { "key": "demo", "name": "Demo hybrid" },
-  "equipment": [{ "key": "barbell-rack" }, { "key": "pull-up-bar" }, { "key": "dumbbells", "max_load": { "value": 20, "unit": "lb" } }],
-  "equipment_profiles": [{ "key": "gym", "equipment": ["barbell-rack", "pull-up-bar"] }, { "key": "home", "equipment": ["pull-up-bar", "dumbbells"] }],
+  "program": { "key": "demo", "name": "Demo hybrid", "approved_at": "2030-01-01T09:00:00-05:00" },
+  "equipment": [{ "key": "barbell-rack", "name": "Barbell and rack" }, { "key": "dumbbells", "name": "Dumbbells" },
+                { "key": "step", "name": "Step", "kind": "support" }],
+  "equipment_profiles": [
+    { "key": "gym", "name": "Full gym", "available": [{ "equipment": "barbell-rack" }, { "equipment": "dumbbells" }] },
+    { "key": "home", "name": "Home", "available": [], "unconfirmed": ["step"] },
+    { "key": "home-db", "name": "Home + dumbbells", "available": [{ "equipment": "dumbbells", "max_load": { "value": 20, "unit": "lb" } }] }],
   "exercises": [
-    { "key": "squat-demo", "name": "Demo squat", "default_role": "primary", "equipment": ["barbell-rack"],
-      "laterality": "bilateral", "load_kind": "external", "progression": "lower-barbell" },
-    { "key": "split-squat-demo", "name": "Demo split squat", "default_role": "secondary", "equipment": [],
-      "laterality": "unilateral", "load_kind": "per_hand", "progression": "bodyweight" }
-  ],
-  "phases": [
-    { "key": "base", "label": "Base", "start": "2030-01-07", "end": "2030-01-13", "profile": "gym",
-      "effort": { "primary": { "rir": [3, 4] }, "secondary": { "rir": [3, 4] }, "accessory": { "rir": [3, 4] } } },
-    { "key": "build", "label": "Build", "start": "2030-01-14", "end": null, "profile": "gym",
-      "effort": { "primary": { "rir": [2, 2] }, "secondary": { "rir": [2, 2] }, "accessory": { "rir": [1, 2] } } }
-  ],
-  "session_templates": [{ "key": "mon-lower", "weekday": 1, "kind": "strength", "name": "Lower" }],
+    { "key": "squat-demo", "name": "Demo squat", "default_role": "primary", "laterality": "bilateral",
+      "load": "barbell_total", "requires": [["barbell-rack"]], "progression": "lower-barbell" },
+    { "key": "split-demo", "name": "Demo split squat", "default_role": "secondary", "laterality": "unilateral",
+      "load": "bodyweight", "requires": [] }],
+  "role_effort": [
+    { "phases": ["base"], "effort": { "primary": { "kind": "rir", "min": 3, "max": 4 }, "power": { "kind": "quality" } } }],
+  "phases": [{ "key": "base", "label": "Base", "start": "2030-01-07", "end": null, "profile": "gym" }],
+  "session_templates": [{ "key": "gym-mon", "profile": "gym", "weekday": 1, "kind": "strength", "name": "Lower" }],
   "prescriptions": [
-    { "key": "mon-squat", "session": "mon-lower", "exercise": "squat-demo", "order": 1, "role": "primary",
-      "target": { "kind": "reps", "min": 4, "max": 6, "per": "set" }, "rest_s": [180, 180], "optional": false,
-      "by_phase": { "base": { "sets": 2 }, "build": { "sets": 3 } } },
-    { "key": "mon-split", "session": "mon-lower", "exercise": "split-squat-demo", "order": 2, "role": "secondary",
-      "target": { "kind": "reps", "min": 8, "max": 12, "per": "side" }, "rest_s": [120, 120], "optional": false,
-      "by_phase": { "base": { "sets": 1 }, "build": { "sets": 3 } } }
-  ],
-  "substitutions": [{ "from": "squat-demo", "to": "split-squat-demo", "scope": "temporary", "pr_equivalent": false,
-                      "when_missing": ["barbell-rack"] }],
-  "progression_models": [{ "key": "lower-barbell", "increment": { "value": 5, "unit": "lb" }, "automation": "disabled_until_v1_3" }],
-  "skill_pathways": [{ "key": "demo-skill", "stages": [{ "key": "s1", "name": "Stage 1", "criteria": null }] }],
-  "mobility_routines": [{ "key": "demo-prep", "name": "Demo prep", "minutes": [5, 8],
-                          "steps": [{ "name": "Demo hold", "target": { "kind": "duration", "min": 30, "max": 30, "per": "side" } }] }],
-  "conditioning_templates": [{ "key": "sat", "weekday": 6, "options": [
-      { "key": "easy", "kind": "run", "type": "easy", "duration_min": [40, 60], "cue": "conversational" },
-      { "key": "sport", "kind": "sport", "cue": "recreational" }],
-    "phase_rules": [{ "phases": ["base"], "allowed": ["easy"] }] }]
+    { "key": "gym-mon-squat", "session": "gym-mon", "exercise": "squat-demo", "order": 1, "role": "primary",
+      "target": { "kind": "reps", "min": 4, "max": 6, "per": "set" }, "rest_s": { "min": 180, "max": 180 },
+      "optional": false, "by_phase": { "base": { "sets": 3 } } },
+    { "key": "gym-mon-split", "session": "gym-mon", "exercise": "split-demo", "order": 2, "role": "secondary",
+      "target": { "kind": "reps", "min": 8, "max": 12, "per": "side" }, "rest_s": { "min": 90, "max": 90 },
+      "optional": false, "by_phase": { "base": { "sets": 2 } } }],
+  "substitutions": [{ "from": "squat-demo", "to": "split-demo" }],
+  "progression_models": [{ "key": "lower-barbell", "rule": "add load after all sets reach the top of the range",
+                           "increment": { "value": 5, "unit": "lb" } }],
+  "skill_pathways": [{ "key": "demo-skill", "name": "Demo skill",
+                       "stages": [{ "key": "s1", "name": "Stage 1" }, { "key": "s2", "name": "Stage 2" }],
+                       "assessment_candidates": ["s2"] }],
+  "mobility_routines": [{ "key": "prep", "name": "Prep", "minutes": { "min": 5, "max": 8 },
+    "steps": [{ "key": "hold", "name": "Demo hold", "target": { "kind": "duration", "min_s": 30, "max_s": 30, "per": "side" } }] }],
+  "mobility_schedule": [{ "weekday": 1, "routine": "prep", "when": "before_session" }],
+  "conditioning": [{ "key": "sat", "weekday": 6, "optional": false,
+    "options": [{ "key": "easy", "name": "Easy run", "kind": "run", "duration_s": { "min": 2400, "max": 3600 },
+                  "effort": { "kind": "rpe", "min": 3, "max": 4 } }],
+    "eligibility": [{ "phases": ["base"], "options": ["easy"] }] }],
+  "pending": [{ "path": "exercises.split-demo.load", "note": "load convention to be confirmed" }]
 }
 ```
 
-### 2.2 Mapping: matrix concept → model
+### 2.2 Approved modelling rules (AUTH-4, generic)
 
-| Matrix concept | Model | Rule |
-|---|---|---|
-| Phase id, dates, profile | `phases` (`start`/`end` inclusive local dates, `end: null` = open) | Overlaps and gaps are rejected at import. An uncovered date resolves to **"No phase"**, never to a silent default. |
-| Phase intensity text | `phases.effort` per **role class** | Role → effort mapping needs confirmation (**R2**) |
-| Exercise id/name | `exercises.key` → UUID v5; `name` editable | Renames don't change ids or history (TR3) |
-| Role | `prescriptions.role` (+ `exercises.default_role`) | The role lives on the prescription; the same exercise may differ per session (R6) |
-| Sets by phase | `prescriptions.by_phase[phaseKey].sets` | **No entry for a phase = not prescribed** in that phase. No fallback and no role-based caps (D1, D15). |
-| Target | Typed union: `reps {min,max,per}`, `duration {min,max (s),per}`, `distance {min,max (m),per}`; `per ∈ set, side, leg, direction` | Text like "8/leg" or "30–45 sec" is converted explicitly. A unilateral exercise **must** state `per` (**R3**). |
-| Rest | `rest_s: [min, max]` | Range allowed (e.g. 120–180) |
-| RIR / quality | Effort union: `{rir:[a,b]}`, `{quality: cue}` (power), `{controlled: cue}` (core, carry), `{rpe:[a,b]}` (runs) | Power never shows RIR |
-| Optional | `optional: true` + `equipment` condition | **Optional items are never added automatically** (handoff). The owner opts in per session. |
-| Equipment | `equipment` catalogue + `equipment_profiles` (+ optional `max_load`) | Coarse matrix text needs a catalogue (**R7**) |
-| Laterality, load unit | `exercises.laterality`, `exercises.load_kind` | Per-hand vs total needs confirmation (**R11**) |
-| Substitutions | `exercise_alternatives {from, to, scope: temporary, pr_equivalent: false, when_missing}` | A temporary substitution changes only that session (A5); the substitute's prescription rule is **R4** |
-| Progression | `progression_models {increment (entry value+unit), automation: disabled_until_v1_3}` + gate text | No automatic progression in V1.2 (D4: "Last time" prefill only) |
-| Skill pathway | `skill_pathways.stages[] {criteria: null}` + owner-set current stage | No automatic advancement. No Skill prescriptions until supplied (**R8**). |
-| Mobility routines | `mobility_routines {steps: [{name, target, sets?}], minutes}`. Editable and versioned. | Steps are not exercises and don't feed strength history. Schedule pending (**R9**). |
-| Conditioning | `conditioning_templates {weekday, options[], phase_rules[], optional, condition}` | Rotation suggestion and P1 run count pending (**R10**). "If recovered" = the owner's manual check-in, with no recovery-driven increases (D3, D21). |
-
-### 2.3 Proposed equipment catalogue (generic, for R7)
-
-- **Gym:** `barbell-rack`, `bench`, `dip-station`, `cable-station`, `leg-curl-machine`, `calf-machine-standing`, `calf-machine-seated`, `plyo-box`, `ab-wheel`, `dumbbells`, `pull-up-bar`.
-- **Home:**
-  - `pull-up-bar`, `dumbbells` (with `max_load`);
-  - `sliding-surface`, `elevated-surface`, `sturdy-support`, `step`, `chair-or-bench`;
-  - `jump-space` (clear landing area).
-- **Always available:** `bodyweight`.
-
-### 2.4 Resolver (pure domain function)
-
-`resolvePlan(date, programVersion, overrides) → { phase | 'no-phase', session | 'rest', items[] }`:
-1. Find the phase by **inclusive local date**.
-2. Find the session template for the weekday.
-3. For each prescription, take its `by_phase[phase]` entry; skip it if absent.
-4. Apply the phase effort by role class.
-5. Mark optional items as **not included** unless the owner opted in.
-6. Apply any session-level temporary substitution.
-
-Properties are tested on synthetic programs (§6). This replaces V1 `plan()` for V2 only. V1 parity is tested separately against V1's own program (§3.8).
-
-### 2.5 Unresolved coaching/schema requirements (from the private reconciliation)
-
-| # | Topic | Blocks |
-|---|---|---|
-| R1 | Some rest values differ from the V1.1 program; confirm intended | Final private program file |
-| R2 | Role → effort class mapping, and exceptions to "generally 2 RIR" | Final file |
-| R3 | Per-side vs total for several unilateral targets | Final file (the importer rejects ambiguity) |
-| R4 | Substitute prescription when replacing a gym exercise; substitutes that need optional equipment | Substitution UI (M4) |
-| R5 | Partial substitution coverage | Substitution UI (M4) |
-| R7 | Equipment catalogue and dumbbell max load | Final file |
-| R8 | Skill prescriptions (which exercise and sets, what Thursday replaces); stage criteria (A14) | Skill UI and automation |
-| R9 | Which mobility routine goes when; time estimates | Recover/Train UI (M4/M5) |
-| R10 | Adaptation-week run count; Saturday rotation rule; numeric tempo/stride targets | Schedule/conditioning UI |
-| R11 | Per-hand vs total loads; added-load convention | Final file |
-| — | A14 still open: minor-adjustment bounds, PR eligibility, assessment protocols, recovery-v2, coaching proposal schema | V1.3+ / M6 |
-
-**None of these block the M2 schema**, which represents "pending" explicitly. They block the owner's final program file and any automation.
-
----
-
-## 3. V1 migration (A6)
-
-### 3.1 Principles
-- **Read-only source:** a V1 JSON backup file (V1.0 or V1.1 shape, `DATABASE_SCHEMA.md` §1). V1 storage is never written.
-- **Nothing is dropped silently.** Every source item is imported, rejected with a reason, or listed as not imported (V1 `meta` keys).
-- **The original is preserved:** `legacy_sources` keeps the exact source JSON as gzip. Photo data URLs are replaced by checksum references, since the photos themselves are imported as blobs. The SHA-256 of the original file is also stored. Re-derivation is possible at any time.
-
-### 3.2 Pipeline
-1. **Read and hash** the file (SHA-256, WebCrypto).
-2. **Parse and validate** with a zod port of V1.1 `clean()`, **without its coercions**:
-   - V1.1 `clean()` turns missing food or run numbers into 0;
-   - the importer reads the raw file instead, so missing stays `null`.
-3. **Plan (dry run).** Builds every target row in memory and reports:
-   - counts per type;
-   - rejects with reasons;
-   - duplicates and collisions;
-   - unmapped exercise names;
-   - photos (new, duplicate by checksum, unreadable);
-   - fields that won't be imported.
-4. **Confirm.** The owner sees the report and confirms.
-5. **Apply in chunks.** Each chunk (e.g. 50 days) is **one transaction**: rows, outbox entries and the ledger cursor update.
-6. **Complete.** Ledger `status = complete`, with a final report.
-
-### 3.3 Deterministic ids and duplicate prevention
-
-| V1 item | Natural key → UUID v5 |
+| Topic | Rule |
 |---|---|
-| Day session | `session:<date>` |
-| Set | `set:<date>:<exercise name>:<index>` |
-| Food | `food:<date>:<sha256(name,cal,protein)>:<occurrence n>` (content + occurrence, so removing an earlier entry in a later backup doesn't shift ids) |
-| Run | `run:<date>:<sha256(fields)>:<occurrence n>` |
-| Check-in / bodyweight | `checkin:<date>` / `bodyweight:<date>` |
-| Photo | `photo:<sha256 of bytes>` (deduplicated across V1 stores and backups) |
+| Roles (R6) | The role belongs to the **prescription**. An exercise may have different roles in different sessions. `default_role` is informational only. |
+| Effort (R2) | Phase-level effort per **role class**. **RIR applies only to primary, secondary and accessory.** Power and skill use movement quality (stop before quality deteriorates), core uses controlled effort, carry uses posture and grip quality, mobility uses controlled range. Explicit per-prescription overrides are supported. No RIR is ever forced on the other roles. |
+| Sets | `by_phase[phase].sets`. **Individually approved set counts override any role-based cap.** A missing phase entry means not prescribed. There's no fallback. |
+| Targets (R3) | Typed: `reps {min,max,per}`, `duration {min_s,max_s,per}`, `distance {min_m,max_m,per}`, or `pending`. `per ∈ set, side, direction`. **One unilateral set includes both sides.** Set counts are never doubled. Logging (M4) records each side separately. A unilateral exercise must state `per` explicitly. |
+| Rest | `{min,max}` seconds, exercise-specific. A future timer may adjust rest temporarily without changing the program. |
+| Optional | Never added automatically; the owner opts in per session. Optional items never count toward mandatory volume. |
+| Equipment (R7) | A catalogue, plus per-exercise `requires` (all-of groups of any-of alternatives, e.g. a cable station **or** a band anchor). Profiles: full gym, home, home + dumbbells, custom. **Supports, sliding surfaces, steps and landing areas aren't assumed:** they stay `unconfirmed` until the owner confirms them. Availability (`available`) is separate from load capacity (`max_load`, editable). |
+| Substitutions (R4, R5) | Temporary and session-only. The original prescription is preserved, and the performed exercise is recorded separately. The substitute **keeps the slot's set count** and uses **its own target, rest and effort**. If none is defined → **owner input required** (status `needs_target`); nothing is invented. Substitutes require their equipment and are **not PR-equivalent**. Skipping is always allowed. Substitution-only exercises are never prescribed automatically. |
+| Progression | Models are stored with automation **disabled** (V1.3). |
+| Skill pathway (R8) | Ordered stages and assessment candidates. **Manual advancement only** (`skill_stage_log`). Criteria are null until assessed. Optional skill work may **replace an equal number of a named prescription's sets** and never more than are prescribed, so total volume can't increase automatically. Existing power work can be linked to a stage without duplicate logging. |
+| Mobility (R9) | Editable routines with typed steps. A weekday schedule with `when` (before a session, before any run, standalone, optional). A shortened variant references its parent routine. Any unspecified sequence is `pending`. Mobility completions never count toward strength volume or PRs. |
+| Conditioning (R10) | Per weekday, with options, per-phase eligibility (allowed options, optional extra runs) and typed segments (warm-up, intervals, recovery, cool-down; RPE ranges). Rotation suggestions are a later UI feature. No recovery-driven increases (D3, D21). |
+| Pending | Every unresolved field is listed in `pending[]` and shown in the import preview. The importer never fills gaps. |
 
-**Insertion rule:**
-- **put-if-absent**;
-- existing **identical** content → skip, counted as "already imported";
-- existing **different** content → **keep both** (the new one gets `:conflict:<import id>`), and log the clash in the ledger;
-- a row edited in V2 after import (its `revision` changed) is **never overwritten**.
+### 2.3 Resolver and snapshot (pure domain functions)
+- `phaseFor(date)`: inclusive local dates; open end allowed. An uncovered date → **no phase**, never a silent default.
+- `resolveSession(date, opts)`:
+  1. Phase → equipment profile (an override for the day is allowed) → the weekday template.
+  2. Prescriptions present in the phase.
+  3. Effort by role class, or the explicit override.
+  4. Optional items excluded unless chosen.
+  5. Equipment checks (missing or unconfirmed equipment is reported).
+  6. Temporary substitutions and skill-set replacement applied under the rules above.
+- `buildSnapshot(resolution)` → a deep-frozen plain object: program version id + content hash, phase, and items with names, targets, effort, rest and substitutions **as of that moment**. It's stored on `sessions` and never rewritten.
 
-Re-running the same file changes nothing.
+### 2.4 Private steps (never committed)
+- **P1 (done):** ChatGPT and the owner resolved R1–R11 and the alias rules (AUTH-4).
+- **P2 (M2a):** Claude Code produces, **outside the repository**:
+  - an updated private matrix (the original is kept unchanged);
+  - a decision record;
+  - the owner's `solo-virtus-program` v1 file;
+  - a validation report;
+  - the list of pending fields.
 
-### 3.4 Field mapping and missing vs zero
+  The owner imports the file locally when they choose.
 
-| V1 | V2 | Missing vs zero |
+---
+
+## 3. V1 migration (M2b, not authorized; design updated for A17–A19, A21)
+
+- **Read-only source:** a V1 JSON file. V1 storage is never written. A same-origin read is added at M7.
+- **Exact source preservation (A18):** the **original file bytes** are stored unchanged (`legacy_sources.bytes`, with `sha256`). No lossy rewrite is substituted. A test re-hashes the stored bytes and must equal the original SHA-256. Derived data (parsed rows, photo blobs) is stored separately.
+- **Pipeline:** hash → validate (zod port of V1.1 `clean()` **without coercions**) → dry run → confirm → apply in chunks (one transaction each, including the ledger cursor) → complete.
+- **Preview staleness (A21):** the preview records `meta.change_counter`. Confirm aborts with "Data changed since preview — review again" if it moved.
+- **Deterministic ids and conflicts (A17):** the natural keys are in `DATABASE_SCHEMA.md` §7.
+  - **Identical** → skip.
+  - **Different content for the same identity** → the incoming record goes to `import_conflicts` (**quarantine**). It holds the original and incoming versions with provenance. It is **inactive**: excluded from statistics, totals and unique constraints, so meals, workouts, activities and measurements are never double-counted.
+  - **Re-importing** the same file finds the same conflict id and doesn't duplicate it.
+  - **References** from quarantined children point to their quarantined parent, never to an active row.
+  - Resolution (keep active / take incoming / keep both as separate records) is an explicit owner action.
+- **Missing vs zero:**
+  - absent, `''` or `null` → `null`;
+  - explicit 0 → 0;
+  - **only** V1 Sports/Walk entries with 0 miles become an unknown distance (O-6), with the original value and provenance kept;
+  - no other zero is reinterpreted.
+- **Legacy exercise aliases** (AUTH-4 §6), mapped only where the movement and equipment context genuinely match:
+  - the original name, source context and mapping provenance are kept;
+  - **a lifted variation is never assumed** without evidence: a legacy bodyweight name stays its own legacy exercise, **linked as related**, not equivalent for PRs;
+  - **a weekday never overrides contradictory context**;
+  - ambiguous names stay legacy-only.
+
+  The owner's alias table is private; tests use synthetic aliases.
+- **Undo import (A19):**
+  1. Compute the import's rows.
+  2. **Keep** rows edited after the import, and rows referenced by later records (each with a reason).
+  3. Tombstone the rest **children before parents**, so no relationship is left orphaned.
+  4. Write outbox ops for tombstones.
+  5. Undo is idempotent and resumable after interruption.
+
+  Rows created after the import are never touched.
+- **Photos (O-5):** original bytes are kept locally, `sync_mode = local`. EXIF and location are stripped **only on upload copies** (M3+). The local original is never modified silently.
+
+## 4. Backup and restore (M2b, not authorized; design updated for A20–A22, A24)
+
+- **Format:**
+  - `manifest.json`: format, versions, `exported_at`, `profile_id` (**provenance only**), the change counter at export, counts, per-file SHA-256 and bytes, the photo list, and the `incomplete` flag;
+  - `data/<table>.json`;
+  - `photos/<id>.<ext>`;
+  - `README.txt`, which states that the file contains private data and is **not encrypted**.
+- **Consistent export (A21):** all tables are read in **one read-only transaction**, so other tabs' writes can't produce a mixed state. Photo blobs are read in the same transaction. Hashing and zipping happen afterwards.
+- **Archive safety (A20)** — configurable limits, each with a clear error, checked **before any write**:
+
+  | Check | Default |
+  |---|---|
+  | Archive size | ≤ 1 GB |
+  | Total decompressed size | ≤ 2 GB |
+  | Entries | ≤ 20,000 |
+  | Per-entry compression ratio | ≤ 100:1 |
+
+  Also rejected:
+  - duplicate paths;
+  - absolute paths, `..` segments, backslashes, drive letters and control characters;
+  - malformed manifest, unsupported format or schema version;
+  - missing or unexpected entries;
+  - SHA-256 or size mismatch;
+  - image bytes whose magic number doesn't match the declared media type (JPEG/PNG/WebP only);
+  - invalid rows or references.
+
+  **SHA-256 checks integrity against the manifest only. It doesn't prove authenticity, prevent deliberate modification, or encrypt.**
+- **Restore:** validate → preview (records `change_counter`; stale → re-review, A21) → mode: **Merge** (default) or **Replace** (typed confirmation).
+  - Before applying, a **pre-restore snapshot** (a full backup of the current state) is stored, or downloaded if quota is short.
+  - If neither is possible, restore is refused.
+  - Apply happens in one transaction. Merge conflicts follow the A17 quarantine rules.
+- **Cross-profile restore (A24):** a backup from another profile requires an explicit review. Rows are re-owned by the current profile, and tombstones from the backup aren't applied to rows newer than the tombstone.
+- **Non-destructive undo (A22):**
+  1. "Undo restore" first previews the changes: rows created or modified **after** the restore are listed.
+  2. It snapshots the **current** state (a recoverable "redo" point).
+  3. It then applies the pre-restore snapshot as a **Merge that keeps later rows**, unless the owner chooses otherwise after the preview.
+
+  Repeated restore/undo, quota failure and interruption are tested. Every step is a revisioned write (A24).
+
+## 5. Dependencies (O-3)
+
+**Install for M2a only:** dexie 4.4.7, zod 4.6.7, uuid 14.0.3, and fake-indexeddb 6.2.8 (dev).
+
+**fflate 0.8.3 is deferred to M2b:** M2a has no ZIP requirement.
+
+**Verified before installation (§M2a report):**
+- availability;
+- registry provenance and signatures (`npm audit signatures`);
+- licence;
+- TS and browser compatibility;
+- `npm audit`;
+- measured bundle impact.
+
+Exact pins and a committed lockfile. No Dexie Cloud. No paid services.
+
+The Dexie and zod code loads **only** with the program-import screen (a lazy chunk), so the initial JS bundle stays close to M1's size.
+
+## 6. Acceptance criteria
+
+The M2a criteria are implemented in PR M2a. The M2b criteria are tests to write when M2b is authorized. Equality checks use **logical record and blob equality** (canonical dumps of every store), never physical IndexedDB bytes.
+
+| ID | Part | Criterion |
 |---|---|---|
-| `sets[name][i] {w,r,rir,done}` | `sessions` (legacy, `prescription_snapshot = null`, "Prescription not recorded (V1)") → `session_exercises` → `sets` (`kind = working`, `legacy = true`) | `''` or absent → `null`. Text like "BW" or "30 sec" is kept as `entry_text`; numeric fields are set only when parsed. `null` entries (gaps) are kept as gaps. |
-| Exercise name | `exercise_aliases` (legacy name + context → exercise id). **The mapping table is private and owner-approved.** Unmapped names become **legacy-only exercises**. | Context rule examples: by weekday or day equipment (one V1 name was used for two different exercises) |
-| `foods[]` | `meal_logs` with `legacy_estimate = true` (D9) | V1.1's UI required both numbers, so stored 0 is kept as 0. A key **absent** in the raw file → `null`. |
-| `runs[]` | `activities` (kind from V1 `kind`: Run, Sports, Walk) | `hr`/`effort` `''` → `null`. `miles = 0` on Sports/Walk → `null` distance (V1 allowed 0 when no distance applied); on Run, kept as 0. **Decision O-6.** |
-| `recovery` | `checkins` + `recovery_metrics` (`source = manual`, legacy) | Absent → `null`; 0 is a real value. `pain` → `pain_or_illness_legacy`. |
-| `weight` | `bodyweights` (entry unit lb as entered in V1) | |
-| `notes`, `override`, `equipment`, `dumbbells` | Session context fields | |
-| `targets`, `settings.phases` | `profile` (private targets); V1 phases kept as **legacy settings** (they do **not** create V2 program phases) | |
-| Photos (IndexedDB `photos`, or `db.photos` data URLs) | `photo_meta` + `photo_blobs`, `sync_mode = local` | **Original bytes are kept.** EXIF is stripped from the *upload copy* only (A7, M3+) **[REFINES ARCH §7 for legacy photos]**. Undated → `local_date = null` + flag. |
-| `meta.*` (`preRestore`, `restoreState`, `pending`, `unreadableData`) | **Not imported**; listed in the report | |
+| M2-01 | a | Schema v1 stores and indexes as declared. A test-only v2 upgrade preserves 100% of v1 rows. A throwing upgrade leaves the database at v1 with its data intact. |
+| M2-02 | a | The program schema rejects (path + reason): unknown references; overlapping or gapped phases; unilateral targets without `per`; RIR on power, skill, core, carry or mobility; inverted ranges; unknown units; duplicate keys; substitution to self; replacement sets above the replaced prescription. ≥ 40 cases. |
+| M2-03 | a | Resolver: inclusive boundaries, open end, uncovered date → no phase; missing phase entry → not prescribed; optional items excluded unless chosen; role-class and override effort; equipment and unconfirmed-support reporting; substitution keeps set count, uses its own target or `needs_target`; skill replacement never exceeds the prescribed sets and never increases total sets. Includes property tests over randomized synthetic programs. |
+| M2-04 | a | Units round-trip exactly. `null` ≠ 0. Load modes as in §1.6 (assisted is separate from added load). |
+| M2-05 | a | A repository write persists (new connection) with its outbox op, revision entry and counter increment. |
+| M2-06 | a | A fault injected at **each** logical step of a write, delete and program import → logical dump identical to before. |
+| M2-07 | a | A quota error → `StorageFullError`, no partial write. |
+| M2-08 | a | Two connections (simulated tabs): stale `expectedRevision` → `ConflictError`, no lost update. |
+| M2-09 | a | Program versions are immutable. Identical re-import is a no-op (including an older version's content). Changed content → new version. Renaming an exercise keeps its id, while old versions and snapshots keep the old name and prescriptions. Effective-date resolution. Stale preview → `StalePreviewError`. |
+| M2-10 … M2-24 | b | Migration accuracy, idempotence, A17 quarantine (no double counting, unique keys respected, repeat-import stable), A18 exact SHA-256 source preservation, A19 dependency-aware and resumable undo, V1 storage logically unchanged, parity (0 differences), backup round-trip, A20 malicious-archive suite (≥ 25 cases), A21 consistent export under concurrent writes and stale preview, A22 restore/undo/redo with later records preserved, quota and interruption, disclosure text. |
+| M2-25 | a | No owner data in the repo: a tracked-file check plus a diff scan against a deny-list kept **outside** the repo. Synthetic fixtures only. |
+| M2-26 | a | The build output contains no fixture or program data (marker scan in CI). |
+| M2-27 | a | Profiles are isolated: separate databases, no cross-profile reads. The registry never binds automatically (A15). |
+| M2-28 | a | V1 suite 38/38. `index.html` and `tests/` unchanged. |
+| M2-29 | a | M1 tests and accessibility still pass. The import screen has 0 axe violations, keyboard operation and 44 px targets. |
+| M2-30 | a | Initial JS ≤ 250 KB gzip, measured. Lazy chunk sizes reported. |
+| M2-31 | a | DB compatibility (A23): newer database → `update-required` without modification; a blocked upgrade reports `blocked`; `versionchange` closes the connection. |
+| M2-32 | a | Tombstones: delete sets `deleted_at`, keeps history, writes an outbox `delete`. Re-import doesn't resurrect tombstoned identities. |
 
-### 3.5 Interruption, retry, rollback
-- **Interruption** (tab closed, quota, crash): the ledger is `applying` with a cursor. The next open offers **Resume** or **Undo**. Resume restarts at the cursor; deterministic ids make any re-applied chunk a no-op.
-- **Quota error:** the chunk aborts (nothing partial). The ledger records it, and the owner is told how much space is needed.
-- **Undo import:** deletes rows with `source_ref = <import id>` whose `revision` is unchanged since import. Rows edited afterwards are **kept and listed**. Rows created after the import are never touched. The ledger keeps the undo record.
-- **Rollback of the app (before cut-over):** nothing to do, since V1 is untouched. After cut-over: `ARCHITECTURE.md` §10 ("Export for V1", M7).
+## 7. Scope, sequencing and decisions
 
-### 3.6 Records created after migration
-They have UUID v7 ids and `source = manual`, and they never collide with v5 legacy ids. A later re-import (for example a newer V1 backup) only adds what's missing. It never overwrites or removes V2-created rows.
+- **M2a (authorized):** branch `feat/v1.2-m2-data-layer`. Everything in §1, §2, §5 and the M2a criteria. A minimal **Settings → Data → Import program** screen (O-2): file, preview, effective date, confirm, storage status.
+- **M2b (not authorized):** §3, §4, parity, the full Data screen.
+- **Later:**
+  - **M3:** auth, explicit binding (A15), Supabase, sync.
+  - **M4–M6:** UI and coaching features.
+  - **M7:** deployment, same-origin V1 read, cut-over, deployment isolation (O-9).
+- **Still not authorized:** Supabase configuration, Docker/WSL changes, Garmin, artwork, deployment, production-serving changes, progression automation, recovery-v2, automatic skill advancement.
 
-### 3.7 Synthetic fixtures
-A seeded generator (committed) produces:
-- V1.0- and V1.1-shaped files;
-- empty, typical and large (2 years) files;
-- edge cases: gaps (`null` sets), "BW" loads, 0 vs absent, duplicate foods, malformed days, invalid dates, photo data URLs (generated images), legacy `db.photos`, `settings.phases` with open ends, unknown keys.
+| ID | Decision (AUTH-4) |
+|---|---|
+| O-1 | Profile registry + `sv2-p-<profileId>`; explicit binding (A15) |
+| O-2 | Minimal Data screen. M2a = program-import interface only; full screen in M2b |
+| O-3 | Dependencies approved in principle; verify before installing. fflate deferred to M2b. |
+| O-4 | Merge default; Replace with typed confirmation; subject to A17, A19–A24 |
+| O-5 | Original legacy photo bytes kept; sync off by default; EXIF stripped on upload copies only |
+| O-6 | Only V1 Sports/Walk 0 miles → unknown distance, with source value and provenance kept |
+| O-7 | `solo-virtus-program` v1; the owner's file is generated privately; public fixtures are synthetic |
+| O-8 | R1–R13 resolved (private record; generic rules in §2.2) |
+| O-9 | Current Pages behavior temporarily accepted. No serving changes in M2. Isolation at M7. The unbuilt `app/` path isn't a supported app. |
+| O-10 | Two PRs: M2a, then M2b (separately authorized) |
 
-No owner data appears in any fixture.
-
-### 3.8 V1 parity (ROADMAP M2)
-- V1 `plan()` and the recovery-v1 rules are ported to `domain/` as pure functions.
-- A Playwright test loads the **production** `index.html` and evaluates V1's own functions on a synthetic grid of dates × phases × overrides × equipment × dumbbells × recovery inputs (the V1.1 preflight grid had 11,616 cases).
-- It compares their output with the TS port: **0 differences required.**
-
----
-
-## 4. Backup and restore (D14)
-
-### 4.1 Format `solo-virtus-backup` v1 (ZIP)
-
-```
-manifest.json      { format: "solo-virtus-backup", format_version: 1, schema_version, app_version,
-                     exported_at, profile_id, counts: { <table>: n },
-                     files: [{ path, sha256, bytes }], photos: [{ id, sha256, sync_mode, path }],
-                     incomplete: false | { reasons: [...] } }
-data/<table>.json  one file per store (arrays of rows, current schema_version)
-photos/<id>.<ext>  original bytes; stored, not recompressed
-README.txt         plain-language note: what this file is; that it is NOT encrypted
-```
-
-- **SHA-256** is computed per file with WebCrypto. JSON is deflated; photos are stored without recompression (already compressed).
-- Excluded: `outbox` and `device_overrides`. **Private targets and program data are included**, since a backup is complete by design. **The README and the export dialog state that the file contains private data and is not encrypted.**
-- **Streaming:** fflate's streaming `Zip` writes chunk by chunk into a Blob, so large photo sets don't need one giant in-memory buffer. Phone memory limits are tested with a synthetic 300 MB archive **[UNVERIFIED on the owner's phone]**.
-
-### 4.2 Export completeness
-Export waits for photo storage. Any unreadable photo → `incomplete` with its reason, and the owner confirms before saving (same rule as V1.1).
-
-### 4.3 Restore
-1. **Detect** the type: ZIP → V2 restore; `.json` → legacy V1 importer (§3).
-2. **Validate:**
-   - every manifest entry exists, and its SHA-256 and byte size match;
-   - there are no extra unlisted files;
-   - the `format_version` and `schema_version` are supported (older ones are migrated in memory);
-   - every row passes zod, and references resolve.
-
-   **Any failure → reject with the reason, and nothing changes.**
-3. **Preview** (dry run): counts per table, new / identical / conflicting rows, photos, and the incomplete flag.
-4. **Mode:**
-   - **Merge** (default): add missing rows; identical rows are skipped; conflicts keep both and are logged.
-   - **Replace** (typed confirmation): the restore becomes the database's whole content.
-5. **Pre-restore snapshot:** before applying, the current database is exported to a backup blob in `restore_snapshots` (and optionally downloaded). This is the **undo**. If storage is too small for the snapshot, restore is refused unless the owner downloads the snapshot first.
-6. **Apply** in one Dexie transaction. All decoding and hashing happen before it.
-   - **On failure:** the transaction aborts, nothing changes, and the previous undo snapshot is kept.
-   - **On success:** the ledger records it, and **Undo restore** = Replace from the snapshot.
-
-### 4.4 Disclosure (shown in the UI and the README)
-> Checksums detect damaged or altered files. **They do not encrypt or protect the backup.** Anyone with the file can read it. Store it somewhere private.
-
----
-
-## 5. Dependencies (evaluation only; nothing installed)
-
-**Policy:**
-- newest stable release published ≥ 14 days before 2026-12-07;
-- exact pins;
-- lockfile committed.
-
-Versions were checked on the npm registry (`npm view`, 2026-12-07).
-
-| Package | Proposed | Published | License | Runtime deps | Purpose | Gzip impact (estimate) |
-|---|---|---|---|---|---|---|
-| **dexie** | **4.4.7** | 2026-10-19 | Apache-2.0 | none | IndexedDB: versioning, transactions, compound indexes, live queries | ~27–30 KB, in the main chunk |
-| **zod** | **4.6.7** | 2026-10-12 | MIT | none | One schema library for the program file, V1 import, backup and later RPC payloads (ARCH §3) | ~13–17 KB for the classic API; ~3–6 KB with `zod/mini`. Lazy-loaded with import/restore. |
-| **fflate** | **0.8.3** | 2026-05-16 | MIT | none | ZIP read/write, streaming, gzip for `legacy_sources` | ~8–10 KB, **lazy-loaded** only in backup/import |
-| **uuid** | **14.0.3** | 2026-10-10 | MIT | none | v7 and v5 (`crypto.randomUUID` only does v4) | ~1–2 KB |
-| fake-indexeddb (dev) | **6.2.8** | 2026-11-08 | Apache-2.0 | none | Vitest repository and migration tests | 0 (dev only) |
-
-The gzip figures are **estimates [UNVERIFIED]**. The first M2 commit measures them with `npm run size`.
-
-**Main chunk:**
-- expected to grow from 72 KB to about **105 KB gzip** (Dexie + uuid + repositories);
-- validation and ZIP code load only on the Data screen;
-- this is well within the 250 KB budget, and `npm run size` enforces it in CI.
-
-**Compatibility:**
-- all are ESM;
-- all work in Edge, Chrome and Safari (current versions);
-- none needs Node built-ins in the browser;
-- Dexie 4 + fake-indexeddb 6 is the documented test combination;
-- all have TypeScript types built in.
-
-**Maintenance:**
-- Dexie: active since 2014, 9 releases in the past year. The Dexie Cloud add-on is commercial and **not used**.
-- zod: very active (26 releases in a year).
-- fflate: mature, with infrequent releases (6 in a year), single maintainer.
-- uuid: long-lived.
-
-Each is pinned, `npm audit` runs in CI, and there's a review at every milestone.
-
-**Alternatives considered:**
-- **idb 8.0.4** (ISC, ~1.2 KB): a thin wrapper. We'd hand-write versioned upgrades, compound queries and transaction-scope safety. Dexie's mature migration and transaction model is worth roughly 28 KB here. *Rejected unless the size budget becomes a problem.*
-- **valibot 1.5.0** (MIT, ~1–3 KB tree-shaken): smaller, but its error messages and ecosystem are less familiar. ARCH §3 already allows switching if the budget requires. *Fallback.*
-- **JSZip 3.10.2:** dual MIT/GPL license, 4 runtime dependencies (pako, readable-stream…), larger and slower. *Rejected.*
-- **@zip.js/zip.js 2.25.0** (BSD-3): capable, but large (8.5 MB unpacked) and with very frequent releases (75 a year), which means more update churn. *Rejected.*
-- **Native `CompressionStream`:** gzip/deflate only, with no ZIP container. *Insufficient alone.*
-- **WebCrypto `crypto.subtle.digest('SHA-256')`:** native, so **no dependency** for checksums.
-
-**No new dependencies are installed during planning.** Installation happens only after M2 authorization.
-
----
-
-## 6. Acceptance criteria and tests (M2)
-
-**All with synthetic data.** "Fixture" means the committed generator (§3.7).
-
-| ID | Criterion (measurable) | Test |
-|---|---|---|
-| **Schema and validation** | | |
-| M2-01 | Every store and index matches the declared schema. Opening at version n from a version n−1 fixture preserves 100% of rows. | Vitest + fake-indexeddb, one per version |
-| M2-02 | The program-file schema rejects 100% of: unknown references, overlapping or gapped phases, a unilateral target without `per`, RIR on power, negative or inverted ranges, unknown units, duplicate keys. Each rejection gives a field path and reason. | Table-driven unit tests (≥ 40 invalid cases) |
-| M2-03 | The resolver: inclusive boundaries (first and last day); `end: null` open; uncovered date → "No phase" (never a default); missing `by_phase` entry → not prescribed; optional items excluded unless opted in; role-class effort applied; power shows quality, never RIR. | Property tests over 10,000 random synthetic programs and dates |
-| M2-04 | Units: round-trip of entry value and unit is exact for every supported unit pair. `null` ≠ 0 everywhere. | Unit + property tests |
-| **Persistence and transactions** | | |
-| M2-05 | A write persists across reload. Record + outbox + revision entry are all present, or none. | e2e (Edge) + unit |
-| M2-06 | An injected failure at any step of a multi-store write (after the 1st, 2nd, … store) leaves the database **byte-identical** to before. | Fault-injection unit tests |
-| M2-07 | A simulated `QuotaExceededError` → no partial write; the user-facing error names the cause. | Unit + e2e |
-| M2-08 | Stale `revision` compare-and-set from a second tab → conflict reported, no lost update. | Two-page e2e |
-| M2-09 | An edit to a completed record writes its prior version to `record_revisions`; a prescription snapshot can't be changed by program edits. | Unit |
-| **Migration** | | |
-| M2-10 | Accuracy: for each fixture, the per-type counts and field values in V2 equal the expected mapping (golden files). Absent → `null`, 0 → 0. | Golden-file tests |
-| M2-11 | Idempotence: importing the same file 3× gives an identical database (same ids and content hash). | Unit |
-| M2-12 | Duplicates: overlapping backups (old + newer) give no duplicate rows. Content clashes keep both and are logged. Photos are deduplicated by SHA-256. | Unit |
-| M2-13 | Interruption: killing the import after chunk k (for every k) → Resume gives a result identical to an uninterrupted import; Undo leaves no imported rows. | Unit + e2e (page close mid-import) |
-| M2-14 | Rows created or edited in V2 after import survive re-import and Undo import (they are listed, not removed). | Unit |
-| M2-15 | Invalid records are rejected with reasons; valid records in the same file still import, and the report lists each reject. | Unit |
-| M2-16 | **V1 storage untouched:** `localStorage` and IndexedDB `soloVirtus` are byte-identical before and after every V2 operation (import, restore, backup). | e2e with V1 data seeded on the same origin |
-| M2-17 | Parity: TS ports of V1 `plan()` and recovery-v1 equal V1.1 on the full synthetic grid (0 differences). | Playwright against the production `index.html` |
-| **Backup and restore** | | |
-| M2-18 | Export → restore (Replace) into an empty database reproduces every table and photo exactly (row hash and blob SHA-256). | e2e |
-| M2-19 | Tampering is rejected with nothing changed. Cases: flip one byte in any file, remove a file, add an unlisted file, edit the manifest count, unsupported version. | Unit (≥ 10 cases) |
-| M2-20 | A failure injected during restore apply leaves the database unchanged; the previous undo snapshot is still present; Undo restore returns to the pre-restore state. | Fault-injection unit + e2e |
-| M2-21 | The preview's counts equal the actual applied counts. | Unit |
-| M2-22 | An unreadable photo makes the export `incomplete` with reasons, and the user must confirm. | Unit + e2e |
-| M2-23 | Legacy V1.0 and V1.1 JSON both restore via the importer. | Fixtures |
-| M2-24 | The disclosure text ("not encrypted") is visible on export and restore, and present in README.txt. | e2e |
-| **Privacy and isolation** | | |
-| M2-25 | No owner data in the repo: CI scans `app/` and `docs/` for a deny-list (the private-term list is kept **outside** the repo and run locally before each push) plus generic patterns (emails, keys). The test fixtures generator is seeded and synthetic. | Script + review |
-| M2-26 | Build artifacts contain no fixture or program data. A dist scan finds no synthetic fixture markers. | CI |
-| M2-27 | Database naming is per profile; there's no cross-profile read (two profiles in one browser). | Unit + e2e |
-| **Regression and quality** | | |
-| M2-28 | V1 Python suite 38/38. `index.html` and `tests/` unchanged. | CI (existing job) |
-| M2-29 | M1 e2e and accessibility still pass. The Data screen has 0 axe violations, keyboard-only operation, and 44 px targets. | CI |
-| M2-30 | Initial JS ≤ 250 KB gzip (expected ~105 KB). Import, backup and validation chunks are lazy. | `npm run size` in CI |
-
----
-
-## 7. Scope, sequencing and boundaries
-
-### 7.1 M2 implementation (after authorization)
-Branch **`feat/v1.2-m2-data-layer`**, delivered as **two PRs** for reviewability:
-
-**PR M2a: data layer and program model**
-1. Dependencies (exact pins, size measured).
-2. Dexie schema v1, repositories, transactions, outbox (not sent), revisions, units.
-3. Program-file schema, importer (preview + confirm), resolver, snapshot builder.
-4. Synthetic programs and tests M2-01…09, 25–30.
-
-**PR M2b: migration, backups, parity**
-1. V1 importer + ledger + Resume/Undo, `legacy_sources`.
-2. ZIP backup/restore + snapshots.
-3. The Settings → Data screen.
-4. V1 parity ports.
-5. Tests M2-10…24.
-
-**Private steps (never committed):**
-- **P1.** ChatGPT and the owner resolve R1–R11 and approve the alias table.
-- **P2.** Claude Code converts the approved matrix into a **private** `solo-virtus-program` v1 file outside the repo, with a validation report for owner review. The owner imports it locally on their device when they choose.
-
-### 7.2 Not in M2
-- **M3:** auth (email + password), binding the profile to the account, Supabase schema, RLS, RPCs, sync push/pull, conflict UI, photo upload with EXIF stripping, sign-out lock and erase, two-account security tests. Docker/WSL or a free dev project (D12) is decided then.
-- **M4:** Today and Train UI, logging, timers, substitution UI, "Last time" prefill, duration estimate (A13).
-- **M5:** Fuel and Recover basics (check-in UI, recovery-v1 in the UI, D21 label).
-- **M6:** Progress, Coach (proposal import), Schedule, Settings.
-- **M7:** PWA, deployment, same-origin V1 read, cut-over, "Export for V1", rollback rehearsal.
-- **V1.3+:** progression automation, skill criteria, assessments, Garmin, recovery-v2.
-- **Not touched in M2:** production Supabase, Garmin, artwork, deployment.
-
-### 7.3 Decisions requested
-
-| ID | Decision | Recommendation | Who |
-|---|---|---|---|
-| O-1 | Database scoping before auth: profile registry + `sv2-p-<profileId>` bound at M3, vs copy to `sv2-<user-id>` | Registry (no copy) | ChatGPT review + owner |
-| O-2 | Settings → Data screen in M2 (import, backup, restore, storage status) | Yes, minimal | Owner |
-| O-3 | Dependencies: dexie 4.4.7, zod 4.6.7, fflate 0.8.3, uuid 14.0.3, fake-indexeddb 6.2.8 (dev) | Approve | Owner |
-| O-4 | Restore modes: Merge default + Replace with typed confirmation and a snapshot | Approve | ChatGPT + owner |
-| O-5 | Legacy photos keep original bytes locally; EXIF stripped on the upload copy only | Approve | ChatGPT + owner |
-| O-6 | V1 `miles = 0` on Sports/Walk imported as unknown distance | Approve | ChatGPT |
-| O-7 | Program-file contract `solo-virtus-program` v1 (§2.1), and that the owner's file is produced privately (P2) | Approve | ChatGPT + owner |
-| O-8 | Training-matrix items R1–R11 and the legacy alias table (private) | — | ChatGPT + owner |
-| O-9 | GitHub Pages now publishes `app/` and `docs/` source from `main` (not a working app; no private data). Options: (a) accept until M7; (b) add a Jekyll `_config.yml` `exclude` for `app/`, `docs/` and `tests/`, which is a production-serving change. | (a) for now; settle with the M7 deploy design | Owner |
-| O-10 | Two PRs (M2a, M2b) | Approve | Owner |
-
-### 7.4 Rough effort
-M2a and M2b are each about the size of M1 or a little larger. The parity grid and fault-injection tests are the largest parts.
+**Open after AUTH-4:** the pending fields listed in the owner's private validation report (e.g. unspecified shortened mobility sequences and unspecified load conventions). These are **not** decided by the implementation.

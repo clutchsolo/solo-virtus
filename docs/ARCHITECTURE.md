@@ -98,6 +98,20 @@ Rules:
 - No owner data in source.
 - Dev servers bind to `127.0.0.1`.
 
+### 4.1 Local database lifecycle (M2a; A15, A23)
+- **Profile registry:** `localStorage['sv2:profiles']`, with one database per profile, `sv2-p-<profileId>` (O-1).
+  - Each profile has `boundUserId` (null until M3).
+  - **No automatic binding (A15).**
+- **Open states:**
+  - `ready`;
+  - `update-required` (database newer than the app; no read-only fallback is promised);
+  - `blocked` (another tab holds an older connection during an upgrade);
+  - `closed-by-other-tab` (on `versionchange`);
+  - `error`.
+
+  **An incompatible database is never reset, deleted or overwritten automatically.**
+- **Upgrades** run in IndexedDB's version-change transaction. A failed or interrupted upgrade leaves the previous version intact.
+
 ## 5. Synchronization [PROPOSED, to be proven by M3 tests] (A3)
 
 ### 5.1 Goals
@@ -168,6 +182,14 @@ Every synced row carries `txid xid8`: the ID of the transaction that last wrote 
 ### 5.7 Offline edits
 Offline edits sit in the outbox indefinitely. The UI shows the unsynced count. Nothing expires client-side.
 
+### 5.7a Local-to-sync compatibility (A24)
+- **Every local write** (manual edits, imports, restores, undos) is a revisioned write with an outbox op. Deletes are tombstones.
+- **So sync can't:**
+  - resurrect a row deleted on another device;
+  - silently drop a change;
+  - transfer rows between accounts.
+- **`profile_id` and `owner_id` inside backups are provenance only.** The server always sets `owner_id` from `auth.uid()`.
+
 ### 5.8 Privileges (A8)
 - **Tables.** Direct `insert/update/delete` on synced tables is **revoked** from `anon` and `authenticated`. `authenticated` keeps `select`, under RLS owner policies.
 - **RPCs.** `apply_changes`, `pull_changes` and `list_manifest` are `security definer` with `set search_path = ''`.
@@ -179,7 +201,12 @@ Offline edits sit in the outbox indefinitely. The UI shows the unsynced count. N
 ## 6. Authentication, offline and sign-out security [PROPOSED] (D5, D6, A4)
 
 - **Login.** Email + password, with a persistent session (supabase-js refresh token, `storageKey: 'sv2-auth'`). Account recovery is by password-reset email. Session lifetime, recovery flow and installed-PWA behavior on the owner's phone are verified before production (D5) **[UNVERIFIED]**.
-- **Account-specific storage.** The Dexie database is named `sv2-<user-id>`. The app opens only the database belonging to the authenticated (stored) session.
+- **Account-specific storage [REFINED by O-1/A15].**
+  - Databases are per local profile (`sv2-p-<profileId>`).
+  - At M3, a profile is bound to an account **only after explicit owner confirmation**. It's never bound automatically to whichever account signs in first, and existing local records are never uploaded without confirmation.
+  - The app then opens only the profiles bound to the authenticated (stored) session.
+  - A profile bound to another user id is never opened.
+  - Profile isolation is **not encryption**.
 - **Ordinary offline use.** A stored session exists, even if its access token has expired. The app opens that account's database and works normally; sync pauses with a banner until the token refreshes. Logging is never blocked.
 - **After deliberate sign-out:**
   - The stored session is removed, so the app can't reopen any `sv2-*` database until the user signs in again. Signing in needs a network connection.
@@ -205,14 +232,33 @@ Offline edits sit in the outbox indefinitely. The UI shows the unsynced count. N
   - `data/<table>.json`;
   - `photos/<id>.<ext>`.
 - **Completeness.** Export waits for photo storage. If any selected photo can't be read, the archive is marked incomplete and the owner is told before saving.
+- **Consistent export (A21):** all stores, including photo blobs, are read in **one read-only transaction**, so concurrent writes in other tabs can't produce a mixed state.
+- **Archive safety (A20):** checked before any write, with configurable limits and clear errors:
+  - maximum archive size, decompressed size and entry count, and per-entry compression ratio;
+  - duplicate, absolute, traversal or otherwise unsafe paths;
+  - malformed manifest, unsupported format or schema version;
+  - missing or unexpected entries, and checksum or size mismatch;
+  - image magic bytes vs declared type;
+  - invalid rows and references.
+
+  Defaults are in `M2_PROPOSAL.md` §4.
 - **Restore:**
-  1. Validate the archive (checksums, schema, references).
-  2. Dry-run report: counts, rejects, duplicates.
-  3. Confirm.
-  4. Apply in **one Dexie transaction**, with an undo snapshot staged first. On failure, nothing changes and the previous undo is kept.
-  - Restored rows enter the outbox as ordinary edits, so they sync.
+  1. Validate.
+  2. Preview (records the database change counter; if data changes before confirmation, the preview is invalid and must be redone, A21).
+  3. Choose **Merge** (default) or **Replace** (typed confirmation).
+  4. A pre-restore snapshot is stored or downloaded; otherwise the restore is refused.
+  5. Apply in **one Dexie transaction**. On failure, nothing changes.
+  - Merge conflicts are quarantined (A17).
+  - Restored rows are revisioned writes with outbox ops (A24).
+  - **Cross-profile backups** need explicit review and are re-owned by the current profile.
+- **Undo restore (A22):**
+  1. Preview the rows created or modified after the restore.
+  2. Snapshot the current state (the redo point).
+  3. Apply the pre-restore snapshot **without silently discarding later records**.
+
+  Repeated restore/undo, quota failure and interruption are tested.
 - **Legacy.** V1 JSON backups are accepted through the legacy importer (§10).
-- Checksums detect corruption only. **They are not encryption.**
+- Checksums detect corruption against the manifest only. **They don't prove authenticity, prevent deliberate modification, or encrypt.**
 
 ## 9. PWA, hosting and deployment [APPROVED in principle; final at M7] (D17)
 - **Build.** Vite `base` for the GitHub Pages path; hash routing.
@@ -237,8 +283,12 @@ Offline edits sit in the outbox indefinitely. The UI shows the unsynced count. N
   2. Validate (port of V1.1 `clean()`).
   3. Dry-run report.
   4. Confirm.
-  5. Write with deterministic UUID v5 ids and an import-ledger entry.
-  - Repeating the import changes nothing. A collision with different content keeps both records and logs the clash.
+  5. Write with deterministic UUID v5 ids and an import-ledger entry, in chunks. Each chunk is one transaction.
+  - **Exact source (A18):** the original file bytes are stored with their SHA-256. Re-hashing must match.
+  - **Stale preview (A21):** if data changed since the dry run, confirmation is refused and a new preview is required.
+  - **Repeating the import changes nothing.**
+  - **Conflicts (A17):** an incoming record whose identity exists with different content is **quarantined**. It's inactive, excluded from statistics and unique keys, keeps both versions and their provenance, and waits for explicit resolution. Re-importing never duplicates a quarantined conflict.
+  - **Undo (A19):** keeps rows edited after the import, or referenced by later records (with reasons). It tombstones the rest children first (no orphans), writes outbox ops, and is resumable and idempotent.
   - Details: `DATABASE_SCHEMA.md` §7.
 - **Rollback before cut-over:** nothing to do. V1.1 is still production.
 - **Rollback after cut-over:**

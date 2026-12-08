@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Docs — AUTH-4: M2 planning finalized, M2a authorized
+- Recorded AUTH-4 in `DECISIONS.md`: O-1…O-10 approved with safeguards; amendments **A15–A24**; generic training reconciliation outcomes R1–R13; conservative legacy alias rules.
+- `M2_PROPOSAL.md` revised:
+  - M2a/M2b split; explicit account binding;
+  - immutable content-hashed program versions with stable exercise identities;
+  - the database update-required state;
+  - quarantine of migration conflicts; exact source bytes; dependency-aware undo;
+  - archive safety limits; consistent snapshots; non-destructive restore undo; sync compatibility;
+  - fflate deferred to M2b;
+  - acceptance criteria M2-01…M2-32 with logical (not physical) equality.
+- `ARCHITECTURE.md`, `DATABASE_SCHEMA.md`, `ACCEPTANCE_CRITERIA.md`, `ROADMAP.md`, `HANDOFF.md`, `AGENTS.md` and `CLAUDE.md` updated. Private files now live outside the repository.
+
 ### Docs — M2 planning (AUTH-3; implementation not authorized)
 - **M1 merged:** PR #3 at reviewed `57d8e5a` → `64011cd`. V1.1 production verified unchanged.
 - Added `M2_PROPOSAL.md`, covering:
