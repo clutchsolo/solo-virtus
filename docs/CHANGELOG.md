@@ -2,7 +2,32 @@
 
 ## Unreleased
 
-### V1.2 M1 — foundation shell (branch `feat/v1.2-m1-foundation`, PR pending review)
+### Docs — AUTH-4: M2 planning finalized, M2a authorized
+- Recorded AUTH-4 in `DECISIONS.md`: O-1…O-10 approved with safeguards; amendments **A15–A24**; generic training reconciliation outcomes R1–R13; conservative legacy alias rules.
+- `M2_PROPOSAL.md` revised:
+  - M2a/M2b split; explicit account binding;
+  - immutable content-hashed program versions with stable exercise identities;
+  - the database update-required state;
+  - quarantine of migration conflicts; exact source bytes; dependency-aware undo;
+  - archive safety limits; consistent snapshots; non-destructive restore undo; sync compatibility;
+  - fflate deferred to M2b;
+  - acceptance criteria M2-01…M2-32 with logical (not physical) equality.
+- `ARCHITECTURE.md`, `DATABASE_SCHEMA.md`, `ACCEPTANCE_CRITERIA.md`, `ROADMAP.md`, `HANDOFF.md`, `AGENTS.md` and `CLAUDE.md` updated. Private files now live outside the repository.
+
+### Docs — M2 planning (AUTH-3; implementation not authorized)
+- **M1 merged:** PR #3 at reviewed `57d8e5a` → `64011cd`. V1.1 production verified unchanged.
+- Added `M2_PROPOSAL.md`, covering:
+  - the local data architecture (Dexie, profile-scoped database, stable ids, canonical units, atomic repository writes, revisions and provenance, outbox for M3);
+  - the typed private program-file contract and matrix → model mapping;
+  - the non-destructive V1 importer with ledger, resume and undo;
+  - the ZIP backup format with SHA-256 manifest and transactional restore;
+  - the dependency evaluation;
+  - 30 measurable acceptance criteria;
+  - the M2a/M2b split and decisions O-1…O-10.
+- Private training-matrix reconciliation written to the git-ignored `private/` folder. Public docs cite only R1–R13.
+- `.gitignore`: the `solo-virtus-private/` folder.
+
+### V1.2 M1 — foundation shell (PR #3, merged `64011cd`)
 - New isolated `app/`: Vite + React + strict TypeScript + Tailwind, pinned dependencies and lockfile.
 - Approved Roman design tokens and typography, with self-hosted OFL fonts and licence files.
 - Shared primitives and the standardized Double Flow icon.

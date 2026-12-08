@@ -34,7 +34,8 @@ IndexedDB `soloVirtus` v1:
 | Column | Meaning |
 |---|---|
 | `id` | UUID v7 for new records; UUID v5 for legacy imports |
-| `owner_id` | Set by the server from `auth.uid()`, never from client payloads |
+| `profile_id` | Local profile (provenance and isolation key, **not authorization**; A15, A24) |
+| `owner_id` | Set by the server from `auth.uid()`, never from client payloads (null locally until binding) |
 | `created_at`, `updated_at` | Server time (`updated_at` set by trigger) |
 | `revision` | bigint, incremented by trigger; used for compare-and-set |
 | `txid` | `xid8` of the last writing transaction (change-feed cursor; server only) |
@@ -59,18 +60,15 @@ IndexedDB `soloVirtus` v1:
 | Account | `profile` | Private targets (calories, protein, bodyweight milestone, gain band, hydration), units per metric, week start (Mon) |
 | | `preferences` | Synced: Today modules, appearance (artwork intensity, density, motion), notifications |
 | | `device_overrides` | **Local only**, keyed by device id: layout and density overrides |
-| Program | `exercises` | Stable id, name, default **role** (D15: primary, secondary, accessory, power, skill, core, carry, mobility), equipment needs, bodyweight flag, load increment |
-| | `exercise_alternatives` | Approved equivalent substitutions (content pending, A14) |
-| | `equipment_profiles` | e.g. full gym, home: pull-up bar, home + dumbbells (≤ max load) |
-| | `programs`, `program_versions` | A version is **immutable once used**; edits create a new version with an effective date |
-| | `phases` | `program_version_id`, start/end (inclusive, open-ended allowed), `equipment_profile_id`, label, default RIR range |
-| | `session_templates` | Weekday slot, name, kind (strength, aerobic, sports, mobility, rest) |
-| | `prescriptions` | `session_template_id`, `exercise_id`, **optional `phase_id`** (phase-specific override, D1), order, role override, sets, rep range or duration, RIR, rest seconds (range allowed), load guidance, optional flag, equipment condition |
+| Program | `programs` | Program identity (UUID v5 of the program key) |
+| | `exercises` | **Stable exercise identity** across versions and renames (A16): key and current display name |
+| | `program_versions` | **Immutable validated content document** (A16): equipment catalogue and profiles, exercise specs (name, laterality, load convention, requirements), phases, role effort, session templates, prescriptions (role per prescription, typed targets, rest range, optional, sets per phase, replacements), substitutions, progression models, skill pathways, mobility routines and schedule, conditioning, pending fields. Plus `content_sha256` (canonical JSON), `effective_from` and import sequence. Identical content → same id (idempotent); changed content → new version. **[REFINED in M2a: version-specific items live inside the immutable document instead of mutable tables.]** |
+| | `skill_stage_log` | Manual skill-stage records (append-only; no automatic advancement) |
 | Schedule | `schedule_templates`, `schedule_exceptions` | Recurrence on local dates; time blocks or exact times |
 | | `schedule_occurrences` | Materialized when touched (moved, skipped, completed) |
-| Training | `sessions` | `local_date`, template, status (`planned`, `active`, `completed`, `skipped`), mode (guided or full), **`prescription_snapshot` JSON** (frozen at start; `null` + `legacy=true` for V1 data), resume state, timer state (`started_at`, `duration_s`) |
+| Training | `sessions` | `local_date`, template, status (`planned`, `active`, `completed`, `skipped`), mode (guided or full), **`prescription_snapshot` JSON** (frozen at creation, never rewritten; `null` + `legacy=true` for V1 data), resume state, timer state (`started_at`, `duration_s`) |
 | | `session_exercises` | Prescribed vs performed, order, temporary substitution (never changes the program) |
-| | `sets` | `kind` (warmup or working), load (canonical + entry), reps, duration, RIR, `completed_at`, set number |
+| | `sets` | `kind` (warmup or working), **`side`** (`both`, `left`, `right`: one prescribed unilateral set covers both sides, logged per side), load (mode per R11: `barbell_total`, `per_dumbbell`, `per_hand`, `working_hand`, `added`, `bodyweight`, `machine`; **assistance stored separately** from load), canonical + entry value, reps, duration, effort (RIR or quality), `completed_at`, set number |
 | | `activities` | **Unified** (D19): run, sport, mobility, other. Duration, distance, HR, elevation, effort, type (easy, tempo, interval, race, sport), `external_id` for Garmin dedupe |
 | Fuel | `foods` | Source (manual, label, USDA, OFF), raw/cooked, serving mass, nutrients **nullable = unknown** |
 | | `recipes`, `recipe_versions`, `recipe_ingredients` | Totals computed from ingredients |
@@ -88,14 +86,16 @@ IndexedDB `soloVirtus` v1:
 | | `decisions` | Id, rule id + version, evidence ids, confidence/data sufficiency, old/new values, effective date, permission class (minor or major), status, reversal link |
 | | `proposals` | Imported JSON, validation result, diff, status (pending, approved, rejected, deferred) |
 | | `reviews` | Weekly/monthly summaries generated from actual records |
-| System | `outbox`, `outbox_failed`, `conflict_log`, `import_ledger`, `meta` | Local |
+| System | `outbox`, `outbox_failed`, `record_revisions`, `meta` (incl. `change_counter`) | Local (M2a) |
+| | `import_ledger`, `import_conflicts` (quarantine, A17), `legacy_sources` (exact bytes, A18), `restore_snapshots` (A22) | Local (M2b) |
 | | `devices`, `processed_ops`, `sync_state` (`purge_horizon`) | Server |
 
 Derived values (PRs, averages, trends, weekly objectives) are **computed from source records**. Any cache can be rebuilt.
 
 ## 4. Dexie (local)
 
-- The database is named `sv2-<user-id>`.
+- Databases are per local profile: `sv2-p-<profileId>`. The profile registry is `localStorage['sv2:profiles']` (O-1). Binding to an account happens only by explicit confirmation (A15, M3).
+- An open returns `ready`, `update-required`, `blocked`, `closed-by-other-tab` or `error` (A23). It never resets automatically.
 - Each schema change is a new `db.version(n).stores(...).upgrade(...)`. Upgrades are additive and idempotent, and each has a fixture test that opens data from the previous version.
 - The outbox entry is written in the same transaction as the record.
 
@@ -122,7 +122,7 @@ Derived values (PRs, averages, trends, weekly objectives) are **computed from so
 
 | V1 | V2 |
 |---|---|
-| Distinct exercise name in `days[*].sets` | `exercises` (gym and home variants with the same name share one record, as in V1) |
+| Distinct exercise name in `days[*].sets` | Legacy exercise identity with its original name, linked to a program exercise **only** through an approved alias whose context agrees (AUTH-4). Otherwise it stays legacy-only. |
 | A day with sets, notes or overrides | `sessions` with `prescription_snapshot = null`, `legacy = true`, shown as "Prescription not recorded (V1)" |
 | `sets[name][i]` (non-null) | `sets` with `set_number = i + 1`, `kind = working`, `legacy = true`. Free text such as "BW" or "30 sec" is kept as the entry value; numeric fields are filled when the text can be parsed |
 | `foods[]` | `meal_logs` with `legacy_estimate = true` (values kept as history, not reused as templates, D9) |
@@ -134,12 +134,20 @@ Derived values (PRs, averages, trends, weekly objectives) are **computed from so
 | `meta.preRestore`, `restoreState`, `unreadableData`, `pending` | **Not imported**; listed in the import report and left in V1 storage |
 
 - **Ids:** `uuidv5(NAMESPACE_SV, "legacy:v1:<kind>:<date>:<natural key>")`, e.g. `sets:<date>:<exercise>:<index>`, `photo:<content id>`.
-- **Collisions:** if a record with the same id but different content exists, both are kept, with the clash recorded in `import_ledger`.
+- **Collisions (A17):** if a record with the same id but different content exists, the active record stays unchanged and the incoming one is stored in `import_conflicts` with both versions and provenance. It's **inactive** (excluded from statistics, totals and unique keys) until the owner resolves it. Children of a quarantined parent are quarantined with it. A repeated import finds the same conflict id.
+- **Exercise aliases (AUTH-4):**
+  - mapped only when movement and equipment context agree;
+  - the original legacy name, context and mapping provenance are kept;
+  - bodyweight legacy names that may correspond to loaded variants stay distinct and are linked as related;
+  - ambiguous names stay legacy-only.
+- **Source (A18):** the original file bytes are stored unchanged with their SHA-256.
 
 ## 8. Backup archive (ZIP, D14)
 
+Safety limits (A20), consistent export (A21) and non-destructive undo (A22): `ARCHITECTURE.md` §8. `profile_id` in the manifest is provenance only (A24).
+
 ```
-manifest.json   { format: "solo-virtus-backup", format_version, schema_version, app_version, exported_at,
+manifest.json   { format: "solo-virtus-backup", format_version, schema_version, app_version, exported_at, profile_id, change_counter,
                   counts: {table: n}, files: [{path, sha256, bytes}], photos: [{id, sync_mode, path}],
                   incomplete: false | {reasons: [...]} }
 data/<table>.json
