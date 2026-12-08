@@ -125,7 +125,7 @@ The limits weren't lowered: the largest realistic profile uses 82% of the backup
 | V1 suite | **38/38**. `index.html` and `tests/` unchanged; the local file matches `bca168e` apart from CRLF checkout line endings |
 | Production | Live `index.html` md5 `02a7ba4a…` = `bca168e` |
 | Privacy / secrets | Deny-list (32 private terms) and secret-pattern scan of all 45 changed or new files: **0 hits**; no backup, `.env` or private paths |
-| CI | Run on the pushed head; see the PR |
+| CI (PR #6) | Run 47992672077 on `9fdd97f`: V1 job **passed**; V2 job **failed** on one unit test (`legacyImport.test.ts`, "stopping after any chunk and resuming…") at Vitest's 5 s default. Locally it takes about 2.5 s, the same before and after AUTH-8 (measured on both versions), so it's not a regression; CI's runner is slower. Fixed in `b8d21f5` with an explicit 30 s timeout for that one test. Run 47993101993 on `b8d21f5`: **both jobs passed** |
 
 ### Backup benchmarks (complete history)
 
