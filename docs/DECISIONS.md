@@ -154,6 +154,41 @@ M1 received **conditional approval**, pending the accessibility correction below
 - context must agree;
 - ambiguous names stay legacy-only.
 
+## AUTH-5: M2a review corrections (owner + ChatGPT, 2026-12-07)
+
+- **Architecture:** ChatGPT approved the M2a architectural direction. **The merge is withheld** pending corrections F1–F6 and verification.
+- **Training:** the owner approved the six training judgement calls T1–T6. Values are private; generic summary:
+  - unconfirmed training spaces stay unconfirmed;
+  - implement and load types only when unambiguous, otherwise pending;
+  - the V1.1 session names are kept;
+  - optional skill work is placed before the prescription it replaces and never adds volume;
+  - an optional easy run has an explicit RPE range and is eligible only in the approved phases;
+  - lowercase phase keys.
+- **Private configuration:** a new private configuration version was generated; earlier versions are kept.
+- **Not authorized:** M2b, the PR #5 merge, and changes to the protected V1 test suite.
+
+| ID | Review finding | Resolution |
+|---|---|---|
+| F1 | Effective dates were checked for format only | One real-calendar-date validator (`domain/dates.ts`) used by the program schema, effective dates, phase and version resolution, and session creation |
+| F2 | Default-profile creation could race across tabs | **[REFINES O-1]** The profile registry moved from `localStorage['sv2:profiles']` to a dedicated IndexedDB database `sv2-registry`. Its read-write transactions are serialized across tabs, so "create the default if none" is atomic. A real-browser test showed localStorage is unsafe for this even under a Web Lock. Strict entry validation; never reset; a legacy registry is copied once; unlisted databases are reported, never deleted. |
+| F3 | A changed version could be added under a deleted program | Deleted programs are refused, for new and identical versions, until the owner explicitly restores them (a revisioned restore; history kept). Sessions and skill stages are refused for deleted programs. |
+| F4 | Confirm trusted preview data | Previews are deep-frozen and registered per session and profile. Confirm re-validates, re-hashes and re-derives ids outside the transaction. Deleted identities are read from the database at confirm time. Cross-profile and forged previews are refused. |
+| F5 | Generic repository writes could bypass invariants | Public API limited to `get`, `list`, `update` (allow-listed fields) and `remove` (allowed tables). Low-level steps live on `repo.internal`, ESLint-restricted to `src/data`. Keys, relationships, immutable versions, snapshots, append-only history and provenance are protected. Parent references are checked in the transaction. A repository must match its profile database. Session planning and skill-stage recording run in one transaction. |
+| F6 | Schema metadata read was outside error handling | Missing, malformed or unreadable metadata → a controlled `error` result. Every failure path closes the connection. Never reset or overwrite. |
+
+## AUTH-6: M2a final approval and M2b authorization (owner + ChatGPT, 2026-12-07)
+
+- **F1–F6** are accepted as resolved; ChatGPT re-reviewed the PR #5 head `de2b08f`.
+- **V1 test fix authorized:**
+  - **Scope:** a one-line synchronization correction in `tests/test_stabilization.py::test_restore_normalizes_types_and_skips_invalid_dates`. The wait predicate becomes null-safe: `((JSON.parse(localStorage.getItem(KEY))||{}).days||{})[MON]`.
+  - **Root cause:** on a fresh profile the V1 key doesn't exist until the asynchronous restore saves; the old predicate threw on `null` and Playwright failed instead of retrying.
+  - **What stays the same:** all assertions are unchanged; there are no sleeps or retries; `index.html` is unchanged.
+  - **Rule:** this is the only authorized change to the protected V1 suite.
+- **Merge of PR #5** is authorized after the final gates.
+- **Private training configuration v1.2** is accepted. The 18 pending fields are intentionally deferred and must not be invented.
+- **M2b implementation** is authorized on `feat/v1.2-m2b-migration-backup`, under M2_PROPOSAL, AUTH-4 and A15–A24.
+- **Not authorized:** M2b merge, M3, Supabase, auth or sync, importing the owner's real V1 backup, deployment.
+
 ## Open clarifications
 
 | ID | Question | Status |

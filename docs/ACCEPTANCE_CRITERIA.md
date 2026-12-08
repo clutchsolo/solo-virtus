@@ -56,6 +56,13 @@ Each report covers:
 - Stale-preview rejection (A21).
 - `update-required`, `blocked` and `versionchange` states (A23).
 - Tombstones without resurrection (A24).
+- AUTH-5 corrections (M2-33…M2-38):
+  - real calendar dates;
+  - cross-tab-atomic profile registry;
+  - deleted programs need explicit restore;
+  - preview integrity;
+  - repository invariants;
+  - controlled open errors.
 - Unilateral targets and load conventions.
 
 Equality is **logical** (records and blobs), never physical IndexedDB bytes.

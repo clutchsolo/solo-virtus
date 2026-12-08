@@ -33,6 +33,13 @@ console.log(`Initial CSS: ${kb(css)} gzip`);
 console.log('Self-hosted fonts (woff2; browsers fetch only the faces a page uses):');
 for (const f of fonts) console.log(`  ${f.file}  ${kb(f.bytes)}`);
 console.log(`Fonts total: ${kb(fontTotal)}`);
+const initial = new Set(refs.map((p) => p.split('/').pop()));
+const lazy = readdirSync(assets)
+  .filter((f) => f.endsWith('.js') && !initial.has(f))
+  .map((f) => ({ file: f, gzip: gz(readFileSync(join(assets, f))) }));
+console.log('Lazy-loaded chunks (gzip, fetched only when needed):');
+for (const f of lazy) console.log(`  ${f.file}  ${kb(f.gzip)}`);
+console.log(`Total JS (initial + lazy): ${kb(js + lazy.reduce((s, f) => s + f.gzip, 0))} gzip`);
 console.log(`Initial transfer upper bound (HTML + JS + CSS gzip + all fonts): ${kb(htmlGz + js + css + fontTotal)}`);
 
 if (js > BUDGET_JS_GZIP) {

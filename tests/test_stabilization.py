@@ -176,7 +176,7 @@ def test_restore_normalizes_types_and_skips_invalid_dates(page, tmp_path):
                                            "'); alert(1); ('": {}},
                                   "photos": [{"date": MON, "src": "javascript:alert(1)"}],
                                   "targets": {"cal": 2500}})
-    page.wait_for_function(f"(JSON.parse(localStorage.getItem('{KEY}')).days||{{}})['{MON}']")
+    page.wait_for_function(f"((JSON.parse(localStorage.getItem('{KEY}'))||{{}}).days||{{}})['{MON}']")
     s = stored(page)
     assert list(s["days"]) == [MON]
     assert s["days"][MON]["foods"][0]["cal"] == 300 and s["days"][MON]["runs"][0]["miles"] == 2

@@ -1,11 +1,12 @@
 import { test } from '@playwright/test';
+import { syntheticProgram } from '../src/test/syntheticProgram';
 
 // Review screenshots with empty/synthetic state and a fixed synthetic clock.
 // Only runs when SCREENSHOT_DIR is set: SCREENSHOT_DIR=../docs/screenshots/m1 npx playwright test screenshots
 const dir = process.env.SCREENSHOT_DIR;
 test.skip(!dir, 'set SCREENSHOT_DIR to capture review screenshots');
 
-const shots: { name: string; w: number; h: number; path: string; menu?: boolean; text?: number }[] = [
+const shots: { name: string; w: number; h: number; path: string; menu?: boolean; text?: number; importPreview?: boolean }[] = [
   { name: 'phone-today', w: 390, h: 844, path: '/' },
   { name: 'phone-recover', w: 390, h: 844, path: '/recover' },
   { name: 'phone-menu-open', w: 390, h: 844, path: '/train', menu: true },
@@ -17,6 +18,9 @@ const shots: { name: string; w: number; h: number; path: string; menu?: boolean;
   { name: 'phone-landscape-menu-open-text200', w: 667, h: 375, path: '/train', menu: true, text: 200 },
   { name: 'phone-landscape-today-text150', w: 844, h: 390, path: '/', text: 150 },
   { name: 'desktop-today', w: 1440, h: 900, path: '/' },
+  // M2a: program import preview (synthetic program).
+  { name: 'm2a-phone-import-preview', w: 390, h: 844, path: '/settings', importPreview: true },
+  { name: 'm2a-desktop-import-preview', w: 1440, h: 900, path: '/settings', importPreview: true },
   { name: 'desktop-coach', w: 1440, h: 900, path: '/coach' },
 ];
 
@@ -29,6 +33,11 @@ for (const s of shots) {
     if (s.text) await page.addStyleTag({ content: `html{font-size:${s.text}% !important}` });
     await page.evaluate(() => document.fonts.ready);
     if (s.menu) await page.getByRole('button', { name: 'More' }).click();
+    if (s.importPreview) {
+      const buffer = Buffer.from(JSON.stringify(syntheticProgram()));
+      await page.getByLabel('Program file (.json)').setInputFiles({ name: 'demo-program.json', mimeType: 'application/json', buffer });
+      await page.getByRole('region', { name: 'Import preview' }).scrollIntoViewIfNeeded();
+    }
     await page.screenshot({ path: `${dir}/${s.name}.png` });
     await ctx.close();
   });

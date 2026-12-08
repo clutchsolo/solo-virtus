@@ -1,6 +1,6 @@
 # Handoff
 
-_Last updated: 2026-12-07 by Claude Code. **M1 complete** (`64011cd`). **AUTH-4:** the M2 planning docs are approved and **M2a implementation is authorized**. M2b, deployment, Supabase and Garmin are **not authorized**. The V1.2 app is not deployed._
+_Last updated: 2026-12-07 by Claude Code. **M1 complete** (`64011cd`). **M2 planning merged** (`a51977a`). **M2a (PR #5):** ChatGPT approved the direction; review corrections F1–F6 (AUTH-5) are implemented and pushed for re-review. **Do not merge it, or start M2b, without authorization.** The V1.2 app is not deployed._
 
 ## Current state
 
@@ -9,7 +9,8 @@ _Last updated: 2026-12-07 by Claude Code. **M1 complete** (`64011cd`). **AUTH-4:
 | Production | **V1.1** at https://clutchsolo.github.io/solo-virtus/ (`index.html`, merge `bca168e`). Unchanged by docs and M1: the live file still matches `bca168e`. |
 | Docs | PR #2 merged as **`d730877`** (AUTH-2). Q1–Q4 are recorded as D21–D24 in `DECISIONS.md`. |
 | **M1** | **Done.** PR #3 merged at reviewed head `57d8e5a` → merge **`64011cd`**. The merge tree is identical to `57d8e5a`. CI passed on the reviewed head. |
-| **M2** | Planning approved (AUTH-4: O-1…O-10, A15–A24, R1–R13). **M2a authorized**; branch `feat/v1.2-m2-data-layer`. **M2b not authorized.** |
+| **M2** | Planning approved and merged (`a51977a`). **M2a implemented, PR open.** M2b not authorized. |
+| Private program | **Current: `Documents\solo-virtus-private\solo-virtus-training\v1.2\`** (AUTH-5 T1–T6). `v1.1\` and the original matrix are kept unchanged. Validated with the M2a schema and resolver. |
 | Private files | **Outside the repository** at `Documents\solo-virtus-private\` (moved by the owner; verified 2026-12-07). It holds `solo-virtus-specification/`, `solo-virtus-backups/`, `solo-virtus-artwork/`, `solo-virtus-training/`, `OWNER_PROFILE.md`, `V1.2_PROGRAM_APPROVAL.md` and `M2_TRAINING_MATRIX_RECONCILIATION.md`. The repo no longer has a `private/` or `solo-virtus-private/` folder; the defensive `.gitignore` rules stay. |
 | V1.1 phone acceptance | **All 11 tests passed, owner-reported** (D27) |
 | Production artwork | Four concepts approved, kept in the external private directory. **Not integrated** (D28). |
@@ -54,6 +55,41 @@ No router library: a ~20-line hash router (`src/app/router.ts`).
 - **v1:** Python + Edge → the 38 V1 tests.
 
 There is no deploy job.
+
+## M2a: what exists (`app/src/domain`, `app/src/data`)
+
+- **Dependencies:** dexie 4.4.7, zod 4.6.7 (jitless, for the CSP), uuid 14.0.3, fake-indexeddb 6.2.8 (dev). fflate is deferred to M2b.
+- **Database:** profile registry `sv2:profiles` → `sv2-p-<profileId>`. Schema v1 stores:
+  - `meta`, `outbox`, `record_revisions`;
+  - `programs`, `exercises`, `program_versions`;
+  - `skill_stage_log`, `sessions`.
+
+  Open states: `ready`, `update-required`, `blocked`, `error`, plus a `versionchange` callback. Nothing is ever reset automatically.
+- **Repository:** one transaction per write (row + revision history + outbox op + change counter), compare-and-set, tombstones, immutable program versions and session snapshots, quota errors become `StorageFullError`.
+- **Program model:** the `solo-virtus-program` v1 zod contract (strict, cross-referenced); content-hashed immutable versions; stable exercise ids; effective dates; preview → confirm with stale-preview detection.
+- **Resolver:** phases, sessions, role effort, optional work, equipment, substitutions, skill replacement, conditioning, mobility; deep-frozen snapshots.
+- **UI:** Settings → Data → Import program (lazy chunk).
+
+## M2a test results (local, Windows ARM64, Edge)
+See the M2a PR description for the full list.
+- **Unit:** 103 passed + 1 opt-in private check, skipped by default.
+- **End-to-end:** 49 passed; 13 screenshot captures skipped by design.
+- **Unchanged:** lint and typecheck clean, V1 38/38.
+- **Size:** initial JS 73.0 KB gzip, lazy import chunk 65.9 KB.
+- **Audits:** `npm audit` 0, all registry signatures verified, privacy gate passed.
+
+**V1 CI flake investigation (AUTH-5 §2):**
+- **Test:** `tests/test_stabilization.py::test_restore_normalizes_types_and_skips_invalid_dates`.
+- **Failure:** `Page.wait_for_function: TypeError: Cannot read properties of null (reading 'days')`.
+- **Root cause (test synchronization, not app behavior):**
+  1. On a fresh profile, `localStorage['soloVirtus1']` doesn't exist until the asynchronous restore saves.
+  2. The predicate `JSON.parse(localStorage.getItem(KEY)).days` throws on `null`.
+  3. Playwright fails on a thrown predicate instead of retrying.
+- **Reproduced deterministically** with the unchanged fixtures and helpers (scratch harness, restore delayed 400 ms): the unchanged predicate fails with the identical error. The proposed predicate passes with all assertions kept. 30/30 local runs of the unchanged test pass (the race only shows on slower CI runners).
+- **Fix applied (AUTH-6, one line, authorized).** Verified by running the real, updated test under restore delays of 0, 400 and 1500 ms (all pass), and the full V1 suite 38/38. The applied predicate:
+  `page.wait_for_function(f"((JSON.parse(localStorage.getItem('{KEY}'))||{{}}).days||{{}})['{MON}']")`.
+
+**Earlier note (superseded by the investigation above):** `tests/test_stabilization.py::test_restore_normalizes_types_and_skips_invalid_dates` can fail on a slow runner. Its `wait_for_function` does `JSON.parse(localStorage.getItem(KEY)).days`, which throws when the item is still null, and Playwright fails on that error instead of retrying. It failed once on the first M2a CI run and passed on the rerun; `index.html` and `tests/` are unchanged. A fix (`(JSON.parse(...)||{}).days`) means editing a V1 test, so it needs owner approval.
 
 ## M1 test results (local, Windows ARM64, Edge)
 
@@ -106,9 +142,9 @@ Screenshots (synthetic clock, empty state): `docs/screenshots/m1/`, including th
 - **After the Pages build of `64011cd`:** the live `index.html` md5 `02a7ba4a…` equals `bca168e`, so V1.1 is unchanged.
 
 ## Next steps
-1. ChatGPT reviews `docs/M2_PROPOSAL.md` (docs PR) and the private reconciliation, which the owner shares privately.
-2. ChatGPT and the owner resolve R1–R11 and the alias table (private), and decide O-1…O-10.
-3. M2 implementation only after explicit authorization: branch `feat/v1.2-m2-data-layer`, PRs M2a and M2b.
+1. ChatGPT reviews the M2a PR. The owner may share the private decision record and validation report directly, not via GitHub.
+2. The owner confirms Claude Code's six interpretations and the 19 pending fields in the private decision record.
+3. M2b only after explicit authorization.
 2. **Before M2:**
    - ChatGPT reviews the private exercise-role mapping and phase-prescription matrix (A14). I prepare it privately once asked.
    - M2 authorization, covering:

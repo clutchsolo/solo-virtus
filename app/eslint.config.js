@@ -14,6 +14,15 @@ export default tseslint.config(
     languageOptions: { globals: { ...globals.browser } },
   },
   {
+    // Low-level repository steps (insert, patch, restore, enqueue…) are for validated domain operations in
+    // src/data only; everything else uses the public Repository API or the domain functions (review F5).
+    files: ['src/**/*.{ts,tsx}', 'e2e/**/*.ts'],
+    ignores: ['src/data/**'],
+    rules: {
+      'no-restricted-syntax': ['error', { selector: "MemberExpression[property.name='internal']", message: 'repo.internal is restricted to src/data (validated domain operations).' }],
+    },
+  },
+  {
     files: ['scripts/**', 'e2e/**', '*.config.{js,ts}'],
     languageOptions: { globals: { ...globals.node } },
   },

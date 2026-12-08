@@ -27,7 +27,11 @@ _This revision applies AUTH-4: decisions O-1…O-10 approved with safeguards, am
 ## 1. Local data architecture (M2a)
 
 ### 1.1 Profiles and account scoping (O-1, A15, A24)
-- **Local profile registry:** `localStorage['sv2:profiles']` = `[{ profileId, dbName, label, createdAt, boundUserId: null, bindingState: 'unbound' }]`. One database per profile: **`sv2-p-<profileId>`**.
+- **Local profile registry [REFINED by AUTH-5 F2]:** a dedicated IndexedDB database **`sv2-registry`** (store `profiles`: `{ profileId, dbName, label, createdAt, boundUserId: null, bindingState: 'unbound' }`).
+  - Its read-write transactions are serialized across tabs, so the first-use default profile is created exactly once.
+  - Entries are validated strictly; an inconsistent registry is reported, never reset.
+  - The first M2a build's `localStorage['sv2:profiles']` is copied once and left in place.
+  - One database per profile: **`sv2-p-<profileId>`**. Unlisted `sv2-p-*` databases are reported, never deleted.
 - **Every row** carries `profile_id`. This is provenance and an isolation key, **not authorization**.
 - **A15:**
   - M2 implements **no** authentication and **no** binding code path.
@@ -334,7 +338,7 @@ The M2a criteria are implemented in PR M2a. The M2b criteria are tests to write 
 | ID | Part | Criterion |
 |---|---|---|
 | M2-01 | a | Schema v1 stores and indexes as declared. A test-only v2 upgrade preserves 100% of v1 rows. A throwing upgrade leaves the database at v1 with its data intact. |
-| M2-02 | a | The program schema rejects (path + reason): unknown references; overlapping or gapped phases; unilateral targets without `per`; RIR on power, skill, core, carry or mobility; inverted ranges; unknown units; duplicate keys; substitution to self; replacement sets above the replaced prescription. ≥ 40 cases. |
+| M2-02 | a | The program schema rejects (path + reason): unknown references; overlapping or gapped phases; unilateral targets without `per`; RIR on power, skill, core, carry or mobility; inverted ranges; unknown units; duplicate keys; substitution to self; optional replacement work whose **minimum** sets exceed the replaced prescription's sets in a phase (at run time the replacement is also capped at the sets actually present). ≥ 40 cases. |
 | M2-03 | a | Resolver: inclusive boundaries, open end, uncovered date → no phase; missing phase entry → not prescribed; optional items excluded unless chosen; role-class and override effort; equipment and unconfirmed-support reporting; substitution keeps set count, uses its own target or `needs_target`; skill replacement never exceeds the prescribed sets and never increases total sets. Includes property tests over randomized synthetic programs. |
 | M2-04 | a | Units round-trip exactly. `null` ≠ 0. Load modes as in §1.6 (assisted is separate from added load). |
 | M2-05 | a | A repository write persists (new connection) with its outbox op, revision entry and counter increment. |
@@ -351,6 +355,12 @@ The M2a criteria are implemented in PR M2a. The M2b criteria are tests to write 
 | M2-30 | a | Initial JS ≤ 250 KB gzip, measured. Lazy chunk sizes reported. |
 | M2-31 | a | DB compatibility (A23): newer database → `update-required` without modification; a blocked upgrade reports `blocked`; `versionchange` closes the connection. |
 | M2-32 | a | Tombstones: delete sets `deleted_at`, keeps history, writes an outbox `delete`. Re-import doesn't resurrect tombstoned identities. |
+| M2-33 | a | **F1:** only real calendar dates are accepted (impossible days, months and leap days rejected) at the program schema, effective date, phase/version resolution and session creation. |
+| M2-34 | a | **F2:** simultaneous first use from separate connections or tabs creates one default profile and one database. Concurrent creations lose no entries. Malformed or inconsistent registry entries → an error with nothing changed. Unlisted databases reported. Verified in the browser with two tabs. |
+| M2-35 | a | **F3:** no new or identical version, session or skill stage for a deleted program without explicit restore. Restore is revisioned and keeps history. |
+| M2-36 | a | **F4:** forged, copied, mutated or cross-profile previews are refused. Content, hash and ids are re-checked. Deleted identities are decided from the database at confirm time. |
+| M2-37 | a | **F5:** public updates can't change keys, relationships, immutable versions, snapshots, append-only history or provenance. Inserts require live parents of the same profile. A repository can't be paired with another profile's database. A session snapshot always matches one whole existing version under concurrent import. |
+| M2-38 | a | **F6:** missing, malformed or unreadable schema metadata → `error`, connection closed, data untouched. A blocked open closes its own connection. |
 
 ## 7. Scope, sequencing and decisions
 
