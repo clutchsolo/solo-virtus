@@ -220,8 +220,9 @@ Offline edits sit in the outbox indefinitely. The UI shows the unsynced count. N
   - Photos are kept as Blobs in the account database only.
   - A test lists Cache Storage contents and fails if any Supabase URL is present.
 
-## 7. Private photos [PROPOSED] (A7)
-- **Capture.** Images are re-encoded through a canvas (longest side ≤ 2048 px, JPEG/WebP). This removes EXIF and GPS data and fixes orientation. Stored locally as a Blob with a SHA-256 checksum.
+## 7. Private photos [PROPOSED] (A7; scope reduced by D29–D32)
+- **Status:** photos are a secondary, optional feature. **Cloud photo sync is deferred, not scheduled.** The sync and storage rules below apply only if it is ever reintroduced. Until then, photos are local-only and included in backups. Existing photo storage and historical photos are kept (D32).
+- **Capture (D30).** New photos are re-encoded through a canvas (longest side ≤ 2048 px, JPEG ≈ 0.85; input ≤ 25 MB) with a clear disclosure that the full-resolution original is not kept. Re-encoding also removes EXIF and GPS data and fixes orientation. Stored locally with a SHA-256 checksum. Legacy V1 photos keep their original bytes (O-5).
 - **`sync_mode = local` by default.** Upload happens only when the separate photo-sync setting is on **and** the photo is marked for sync. Both are explicit owner actions.
 - **Storage.** Private bucket `progress-photos`, path `{owner_id}/{photo_id}.jpg`, owner-only storage policies, size and type limits. Display uses signed URLs with a short expiry (~5 min), fetched into a Blob.
 - **Status shown everywhere:** the gallery, the sync status and the backup manifest all distinguish *local-only*, *queued*, *synced* and *failed*.

@@ -57,6 +57,11 @@ No router library: a ~20-line hash router (`src/app/router.ts`).
 
 There is no deploy job.
 
+## Scope amendment AUTH-7 (2026-12-07)
+- **Photos** are secondary and optional: basic upload with compression and disclosure, a gallery, preservation, backup and restore. Comparison, overlays, cloud photo sync and photo reminders are dropped or deferred (D29–D30).
+- **Backups:** no mandatory streaming architecture; realistic-dataset reliability and safe limits are required before release (D31). Nothing is weakened (D32).
+- **Pending:** ChatGPT's PR #6 findings F7–F12 apply, with F11 revised. **Their texts haven't been provided to Claude Code yet**, so no F7–F12 correction has been made.
+
 ## M2b: what exists
 
 - **Schema v2:** additive. Adds the entity stores `session_exercises`, `sets`, `activities`, `mobility_completions`, `meal_logs`, `checkins`, `recovery_metrics`, `bodyweights`, `photo_meta`, `profile`, `preferences`, and the local stores `photo_blobs`, `legacy_sources`, `import_ledger`, `import_conflicts`, `restore_snapshots`, `blob_chunks`.
@@ -92,7 +97,8 @@ There is no deploy job.
 
   - The first 300 MB run **failed**: Chromium refuses single IndexedDB values above ~127 MB. That led to the chunked storage, after which the run passed.
   - The archive (686 MB) holds both the photos and the exact 391 MB V1 source.
-  - A ~2.6 GB heap is very likely beyond what a phone browser allows, so backups this large are **not expected to work on a phone**. Streaming export and restore (instead of whole-file buffers) would be needed. This is recorded as technical debt.
+  - A ~2.6 GB heap is very likely beyond what a phone browser allows, so backups this large are **not expected to work on a phone**.
+  - **AUTH-7 / D31:** streaming export and restore is **conditional technical debt**, not an M7 requirement. Instead, release requires safe resource limits, archive validation, actionable errors, and reliable backup and restore of realistic datasets (photos are rare: D29). F11 (PR #6 review) prioritises safe limits over very large mobile archives.
 
 ## M2a: what exists (`app/src/domain`, `app/src/data`)
 

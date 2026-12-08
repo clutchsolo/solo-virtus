@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Docs — AUTH-7 scope amendment (photos and backups)
+- D29–D32:
+  - photos become a secondary, optional feature (basic upload with on-device compression and disclosure, a gallery, preservation, backup);
+  - comparison, overlays, cloud photo sync and photo reminders are deferred or removed;
+  - streaming backup becomes conditional technical debt, not an M7 requirement;
+  - realistic-dataset backup reliability and safe resource limits are required before release;
+  - no integrity, privacy, security or migration criterion is weakened.
+
 ### V1.2 M2b — V1 migration, backup and restore (branch `feat/v1.2-m2b-migration-backup`, PR pending review)
 - **Schema v2:** additive stores for workouts, sets, activities, meals, check-ins, metrics, bodyweights, photos, profile, preferences, and the import/restore bookkeeping. Tested upgrade from M2a.
 - **V1 backup import:** no coercion; exact source bytes; resumable; idempotent; conflict quarantine; dependency-aware undo; conservative private aliases.

@@ -189,6 +189,19 @@ M1 received **conditional approval**, pending the accessibility correction below
 - **M2b implementation** is authorized on `feat/v1.2-m2b-migration-backup`, under M2_PROPOSAL, AUTH-4 and A15–A24.
 - **Not authorized:** M2b merge, M3, Supabase, auth or sync, importing the owner's real V1 backup, deployment.
 
+## AUTH-7: Owner scope amendment — progress photography and backup optimization (owner, 2026-12-07)
+
+The owner clarified that progress photography will rarely, if ever, be used.
+
+| ID | Decision | Affects |
+|---|---|---|
+| D29 | **Photos are a secondary, optional feature.** <br>**Kept:** basic optional photo upload, a chronological gallery, preservation of existing (V1) photos, and photos in backup and restore. Photo tracking stays secondary within the Progress screen.<br>**Deferred** (not scheduled): side-by-side comparison, adjustable overlays, the framing guide, and **cloud photo synchronization** (private bucket, upload queue, photo-sync toggle).<br>**Removed:** recurring photo reminders (no monthly photo prompt). | PAGE_SPECIFICATIONS, ROADMAP, ARCHITECTURE §7 |
+| D30 | **Newly uploaded photos are compressed and size-limited on the device, with clear disclosure.** Existing and legacy photos keep their original bytes (O-5). Proposed defaults, *[PROPOSED — confirm]*: input files ≤ 25 MB, only JPEG/PNG/WebP/HEIC-decodable images; re-encoded to JPEG (quality ≈ 0.85), longest side ≤ 2048 px (which also removes EXIF and location data); a typical stored size of ≈ 0.3–1 MB. The disclosure before saving says: "Photos are resized and compressed on this device; the full-resolution original is not kept." | ARCHITECTURE §7, ACCEPTANCE_CRITERIA |
+| D31 | **No mandatory bounded-memory streaming backup architecture for M7.** Streaming export and restore stays **conditional technical debt**, to be reconsidered only if real usage or realistic benchmarks justify it. **Required before release instead:** safe operational resource limits, archive validation (A20), actionable error messages, and reliable backup and restore of **realistic datasets** on the owner's phone (owner-confirmed). | ROADMAP M7, ACCEPTANCE_CRITERIA |
+| D32 | **Not changed:** existing photo storage infrastructure and historical photo data are kept (nothing removed or discarded). All data-integrity, privacy, security and migration criteria stand. A7 and A8 still apply in full **if** cloud photo sync is ever reintroduced. | All |
+
+**Review findings F7–F12 (PR #6) remain applicable; F11 is revised to prioritise safe resource limits over supporting unusually large archives on mobile devices.** The F7–F12 texts are not yet recorded in this repository, and the corrections they require are pending.
+
 ## Open clarifications
 
 | ID | Question | Status |

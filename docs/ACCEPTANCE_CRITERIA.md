@@ -8,6 +8,13 @@ Requirement IDs come from `MASTER_SPEC.md` §3 and decisions from `DECISIONS.md`
 - [ ] Owner acceptance; physical-device results reported as owner-confirmed only.
 - [ ] Known limitations documented.
 - [ ] Backup and rollback tested.
+- [ ] **Backup readiness (D31):**
+  - safe operational resource limits enforced (archive, entry and decompressed size, entry count, ratio);
+  - archive validation (A20);
+  - every failure gives an actionable error message;
+  - backup and restore of a **realistic dataset** verified on the owner's phone (owner-confirmed).
+
+  Proposed definition of a realistic dataset, *[PROPOSED — confirm]*: three years of daily training, nutrition and recovery records; the owner's actual V1 backup size class; and up to 50 photos at the D30 limits. Larger archives must be refused safely with a clear message, never crash or half-apply.
 - [ ] Independent review of the actual diff (ChatGPT).
 - [ ] Explicit merge/deploy approval.
 
@@ -40,7 +47,7 @@ Each report covers:
 | R2 | V1.2 | recovery-v1 parity with V1.1 on a full fixture grid. Fired rules listed. Pain/illness gate overrides everything. Missing data labelled "No recovery data — standard prescription.", never favorable, no recovery-driven increase, manual check-in offered (D3, D21). recovery-v2 disabled. |
 | R3 | V1.2 basic | Mobility completion persists and syncs. |
 | R4, P2 | V1.3 | Sample counts. Gaps omitted. No causal wording. PRs recompute after edit or delete. |
-| P1 | V1.2 basic | Rolling average excludes gaps. "Insufficient data" shown instead of a trend claim. Photos local-only by default and **never uploaded without opt-in** (A7). Comparison controls. |
+| P1 | V1.2 basic | Rolling average excludes gaps. "Insufficient data" shown instead of a trend claim. **Photos (D29, D30):** optional upload with on-device compression, size limit and disclosure; chronological gallery; legacy originals preserved byte-exactly; local-only, **never uploaded** (cloud photo sync deferred; A7 applies if it is ever introduced); no photo reminders. Comparison and overlay controls deferred. |
 | C1/C2 | V1.2 basic | Every decision has a rule version and evidence. A program edit creates a new version. Completed workouts are never rewritten. Reversal by a new version. |
 | C3 | V1.2 (M6) | Schema-reviewed proposals (D10). Malformed, duplicate, stale, unknown-reference and wrong-unit proposals rejected. Exact diff. Approve, reject, defer. Transactional apply. Audit. No executable content rendered. App enforces minor/major (A2). |
 | S1–S3 | V1.2 basic | Recurrence across DST. Monday week start (D16). Inclusive phase boundaries and gap warning. Completed sessions immutable. ICS valid, stable UID, no private details by default. |
