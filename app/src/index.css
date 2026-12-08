@@ -35,12 +35,13 @@
 }
 
 :root {
-  --nav-h: 4rem;
   color-scheme: dark;
 }
 
 html {
   background: var(--color-obsidian);
+  /* Heights measured by Navigation.tsx: keyboard focus never lands under the header or bottom tabs. */
+  scroll-padding-bottom: var(--bottom-nav-h, 0px);
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
 }
@@ -64,6 +65,21 @@ body {
   outline: 2px solid var(--color-bronze);
   outline-offset: 2px;
   border-radius: 0.375rem;
+}
+
+/* Mobile header: sticky only when the viewport is tall enough. On short screens (landscape, zoom)
+   it scrolls away with the page so it can't take up the space the content needs. */
+.app-header {
+  position: relative;
+}
+@media (min-height: 32rem) {
+  .app-header {
+    position: sticky;
+    top: 0;
+  }
+  html {
+    scroll-padding-top: var(--header-h, 0px);
+  }
 }
 
 .tabular {

@@ -1,10 +1,31 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Menu, X } from 'lucide-react';
 import { href } from '../../app/router';
 import { menuRoutes, routes, tabRoutes, type RouteDef } from '../../app/routes';
 
 const linkState = (active: boolean) =>
   active ? 'text-bronze' : 'text-stone hover:text-marble';
+
+/**
+ * Publishes an element's rendered height as a CSS variable on <html>. index.css uses it for
+ * scroll padding so focused content is never hidden under the sticky header or bottom tabs,
+ * whatever the text size. Hidden elements (desktop) report 0.
+ */
+function useHeightVar(ref: RefObject<HTMLElement | null>, name: string) {
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const root = document.documentElement;
+    const set = () => root.style.setProperty(name, `${el.getBoundingClientRect().height}px`);
+    set();
+    const ro = new ResizeObserver(set);
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      root.style.removeProperty(name);
+    };
+  }, [ref, name]);
+}
 
 export function Wordmark({ compact = false }: { compact?: boolean }) {
   return (
@@ -24,12 +45,19 @@ export function MobileHeader({ active }: { active: RouteDef }) {
   const panelId = useId();
   const buttonRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const headerRef = useRef<HTMLElement>(null);
+  useHeightVar(headerRef, '--header-h');
 
-  // While open: focus the first item; Escape closes and returns focus to the button;
+  // While open: limit the panel to the space below it (it scrolls if that is too short,
+  // e.g. landscape or large text), then focus the first item; Escape closes and returns focus to the button;
   // a tap/click or keyboard focus outside the menu closes it.
   useEffect(() => {
     if (!open) return;
-    panelRef.current?.querySelector<HTMLAnchorElement>('a')?.focus();
+    const panel = panelRef.current;
+    if (panel) {
+      panel.style.maxHeight = `${Math.max(window.innerHeight - panel.getBoundingClientRect().top - 8, 48)}px`;
+      panel.querySelector<HTMLAnchorElement>('a')?.focus();
+    }
     const outside = (t: EventTarget | null) =>
       t instanceof Node && !panelRef.current?.contains(t) && !buttonRef.current?.contains(t);
     const onKey = (e: KeyboardEvent) => {
@@ -53,10 +81,13 @@ export function MobileHeader({ active }: { active: RouteDef }) {
   const menuActive = active.placement === 'menu';
 
   return (
-    <header className="sticky top-0 z-30 border-b border-line bg-obsidian/95 pt-[env(safe-area-inset-top)] backdrop-blur lg:hidden">
+    <header
+      ref={headerRef}
+      className="app-header z-30 border-b border-line bg-obsidian/95 pt-[env(safe-area-inset-top)] backdrop-blur lg:hidden"
+    >
       <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-1">
         <Wordmark compact />
-        <div className="relative">
+        <div className="relative ml-auto">
           <button
             ref={buttonRef}
             type="button"
@@ -74,7 +105,7 @@ export function MobileHeader({ active }: { active: RouteDef }) {
             ref={panelRef}
             id={panelId}
             hidden={!open}
-            className="absolute right-0 mt-2 w-56 rounded-xl border border-line bg-graphite p-1 shadow-xl shadow-black/40"
+            className="absolute right-0 mt-2 w-56 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-line bg-graphite p-1 shadow-xl shadow-black/40"
           >
             <nav aria-label="More pages">
               <ul>
@@ -102,25 +133,34 @@ export function MobileHeader({ active }: { active: RouteDef }) {
   );
 }
 
-/** Mobile bottom tabs (below 1024 px): Today, Train, Fuel, Recover, Progress. */
+/**
+ * Mobile bottom tabs (below 1024 px): Today, Train, Fuel, Recover, Progress.
+ * At normal text size this is one row of five equal columns. When larger text makes a label wider
+ * than its column, the tabs wrap onto further rows instead of truncating or shrinking the text.
+ * The bar is sticky at the end of the page, so its full height (however many rows) is reserved
+ * below the content.
+ */
 export function BottomNav({ active }: { active: RouteDef }) {
+  const navRef = useRef<HTMLElement>(null);
+  useHeightVar(navRef, '--bottom-nav-h');
   return (
     <nav
+      ref={navRef}
       aria-label="Primary"
-      className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-obsidian/95 pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] backdrop-blur lg:hidden"
+      className="sticky bottom-0 z-20 border-t border-line bg-obsidian/95 pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] backdrop-blur lg:hidden"
     >
-      <ul className="mx-auto grid h-[var(--nav-h)] max-w-3xl grid-cols-5">
+      <ul className="mx-auto flex min-h-[64px] max-w-3xl flex-wrap">
         {tabRoutes.map((r) => (
-          <li key={r.id} className="min-w-0">
+          <li key={r.id} className="flex flex-1 basis-0">
             <a
               href={href(r.path)}
               aria-current={r.id === active.id ? 'page' : undefined}
-              className={`flex h-full min-h-11 min-w-0 flex-col items-center justify-center gap-0.5 px-1 text-xs font-medium transition-colors ${linkState(
+              className={`flex min-h-11 w-full flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-center text-xs font-medium transition-colors ${linkState(
                 r.id === active.id,
               )}`}
             >
               <r.icon size={22} aria-hidden="true" />
-              <span className="block max-w-full truncate">{r.label}</span>
+              <span className="block">{r.label}</span>
             </a>
           </li>
         ))}

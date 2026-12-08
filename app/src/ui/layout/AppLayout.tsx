@@ -28,15 +28,18 @@ export function AppLayout({ active, children }: { active: RouteDef; children: Re
       >
         Skip to content
       </a>
-      <MobileHeader active={active} />
       <Sidebar active={active} />
-      <main
-        id="main"
-        className="mx-auto max-w-3xl px-4 pt-6 pb-[calc(var(--nav-h)+env(safe-area-inset-bottom)+1.5rem)] lg:ml-60 lg:max-w-4xl lg:px-10 lg:pt-10 lg:pb-12"
-      >
-        {children}
-      </main>
-      <BottomNav active={active} />
+      {/* Column layout: the bottom tabs stick to the viewport but also take their own space after main. */}
+      <div className="flex min-h-dvh flex-col lg:pl-60">
+        <MobileHeader active={active} />
+        <main
+          id="main"
+          className="mx-auto w-full max-w-3xl flex-1 px-4 pt-6 pb-6 lg:ml-0 lg:max-w-4xl lg:px-10 lg:pt-10 lg:pb-12"
+        >
+          {children}
+        </main>
+        <BottomNav active={active} />
+      </div>
     </>
   );
 }

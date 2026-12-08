@@ -5,7 +5,7 @@ Approved release plan (`MASTER_SPEC.md` §7, `DECISIONS.md` AUTH-1). Release all
 | Version | Theme | Status |
 |---|---|---|
 | V1.0 | HTML prototype | Superseded |
-| **V1.1** | Stabilization of the prototype | **Released 2026-12-07** (merge `bca168e`); owner phone smoke test pending |
+| **V1.1** | Stabilization of the prototype | **Released 2026-12-07** (merge `bca168e`); all 11 phone acceptance tests passed (owner-reported, D27) |
 | **V1.2** | Connected Foundation | **Planning approved**; milestones need individual authorization |
 | V1.3 | Performance and wearable intelligence | Garmin (verified), recovery-v2, progression, PRs, assessments, skill pathways, reviews, analytics |
 | V1.4 | Nutrition intelligence | Validated recipes and food search, scaling, planner, pantry, grocery, hydration enhancements, adaptive suggestions |

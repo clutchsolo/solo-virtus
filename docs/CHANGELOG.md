@@ -12,6 +12,15 @@
 - Tests: 27 unit tests and 30 end-to-end tests (layout, zoom, keyboard, touch, menu, network, axe). Bundle budget script (initial JS 71.8 KB gzip).
 - PR-only GitHub Actions CI covering the V2 checks and the V1 regression suite (D23). No deploy job.
 - Decisions D21–D24 (Q1–Q4) recorded. Review screenshots in `docs/screenshots/m1/`.
+- **Review correction (REV-M1, D25–D28):**
+  - The bottom tabs no longer truncate labels. At large text sizes they wrap onto more rows (the normal-size look is unchanged), and the bar's real height is reserved after the content.
+  - The header is sticky only on tall viewports. The More menu fits the screen and scrolls when short.
+  - Header and tab heights are used as scroll padding, so focus isn't hidden under them.
+  - 14 new end-to-end tests check label visibility directly, plus the header and menu at large text and short heights.
+  - axe "incomplete" items are recorded and reviewed manually (`M1_ACCESSIBILITY_REVIEW.md`).
+  - The ESLint override is documented as technical debt.
+  - V1.1 phone acceptance recorded as owner-reported.
+  - Approved artwork kept out of the repo and not integrated.
 
 ### Docs — V1.2 Connected Foundation (PR #2, merged `d730877`)
 

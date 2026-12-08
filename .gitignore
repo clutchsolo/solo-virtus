@@ -31,3 +31,7 @@ OWNER_PROFILE_PRIVATE*.md
 TODAY_VISUAL_REFERENCE*.png
 program*.private.json
 solo-virtus-*.zip
+# Approved artwork package: kept out of the repo until its integration milestone is authorized
+solo-virtus-artwork/
+# Private training matrix package (personalized program): never commit
+solo-virtus-training/

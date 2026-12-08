@@ -107,4 +107,9 @@ Each report covers:
 - 38/38 tests passed at `9d0fd68`, re-run during preflight.
 - 11,616-case plan equivalence with V1.0: 0 differences.
 - Prescriptions and meals byte-identical to V1.0.
-- Physical-phone smoke test: **pending owner confirmation**.
+- Physical-phone acceptance: **all 11 tests passed, owner-reported** (D27, 2026-12-07). Not independently verified by Claude Code.
+
+## 6. M1 (PR #3)
+- Unit, end-to-end, accessibility and V1 regression results: `HANDOFF.md`.
+- Manual review of the axe "incomplete" items, and accessibility limitations: `M1_ACCESSIBILITY_REVIEW.md`.
+- No WCAG compliance claim is made from automated scans.

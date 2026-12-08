@@ -64,6 +64,17 @@ Source: **AUTH-2** = "PR #2 Review and M1 Implementation" (owner + ChatGPT, 2026
 | D23 (Q3) | **PR-only GitHub Actions CI**: lint, typecheck, unit tests, build, bundle size, accessibility, end-to-end, and the V1 regression suite. **No V1.2 deployment.** Runs on GitHub-hosted runners with their own browser and Python (no reliance on the owner's PC). | `.github/workflows/ci.yml` |
 | D24 (Q4) | Secret scanning and push protection, only if available at no cost. **Verified 2026-12-07:** both are already enabled on this public repository (free for public repos). No paid GitHub features. | AGENTS |
 
+## Review findings (REV-M1, independent ChatGPT review of PR #3, 2026-12-07)
+
+M1 received **conditional approval**, pending the accessibility correction below and final acceptance review. PR #3 stays unmerged until further authorization.
+
+| ID | Decision | Affects |
+|---|---|---|
+| D25 | **Navigation at large text sizes:** bottom-tab labels stay readable (no truncation, no reduced font size), all five destinations stay visible, targets stay at least 44×44, content is never hidden under the tabs, and narrow and landscape layouts stay usable. This uses an adaptive layout (tabs wrap onto more rows); the normal-size look is unchanged. The header and More menu must not clip at large text or short heights. Regression tests verify label visibility directly. Every axe "incomplete" item gets a documented manual outcome, and WCAG compliance is never claimed from automated scans alone. | M1, DESIGN_SYSTEM, `M1_ACCESSIBILITY_REVIEW.md` |
+| D26 | **ESLint override accepted as technical debt (provisional):**<br>• `eslint-plugin-jsx-a11y` 6.10.2 declares peer `eslint` ^3–^9; the project runs ESLint 10.15.0 through the npm `overrides` entry in `app/package.json`.<br>• Remove the override when jsx-a11y publishes a release that declares ESLint 10 support, or if the plugin breaks on ESLint 10.<br>• No unnecessary dependency overhaul. | `app/package.json`, HANDOFF |
+| D27 | **V1.1 physical-device acceptance:** the owner reports that all **11** V1.1 phone acceptance tests passed. This is recorded as **owner-reported** (not independently verified). | ACCEPTANCE_CRITERIA, ROADMAP |
+| D28 | **Production artwork:** all four artwork concepts are approved and packaged separately, held locally outside version control (`solo-virtus-artwork/`, git-ignored). They are **not integrated in M1**; integration needs its own authorization and records each asset's provenance and usage rights (D20, A9). | DESIGN_SYSTEM |
+
 ## Open clarifications
 
 | ID | Question | Status |
