@@ -19,8 +19,12 @@ const MENU = ['Coach', 'Schedule', 'Settings'];
 const APPROVED_PATH = 'M3 8 C6 2 9 2 12 8 S18 14 21 8 M3 16 C6 10 9 10 12 16 S18 22 21 16';
 const RESULTS = 'test-results';
 
-const go = (page: Page, path: string) => page.goto(`./#${path}`);
 const title = (page: Page) => page.locator('#page-title');
+/** Navigate and wait until React has rendered the page (module scripts can finish after `load`). */
+const go = async (page: Page, path: string) => {
+  await page.goto(`./#${path}`);
+  await title(page).waitFor();
+};
 const bottomNav = (page: Page) => page.getByRole('navigation', { name: 'Primary' });
 const sidebar = (page: Page) => page.getByRole('navigation', { name: 'Main' });
 const moreButton = (page: Page) => page.getByRole('button', { name: 'More' });
