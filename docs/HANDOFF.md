@@ -78,6 +78,8 @@ See the M2a PR description for the full list.
 - **Size:** initial JS 73.0 KB gzip, lazy import chunk 65.9 KB.
 - **Audits:** `npm audit` 0, all registry signatures verified, privacy gate passed.
 
+**Known CI flake (pre-existing, V1 test):** `tests/test_stabilization.py::test_restore_normalizes_types_and_skips_invalid_dates` can fail on a slow runner. Its `wait_for_function` does `JSON.parse(localStorage.getItem(KEY)).days`, which throws when the item is still null, and Playwright fails on that error instead of retrying. It failed once on the first M2a CI run and passed on the rerun; `index.html` and `tests/` are unchanged. A fix (`(JSON.parse(...)||{}).days`) means editing a V1 test, so it needs owner approval.
+
 ## M1 test results (local, Windows ARM64, Edge)
 
 | Check | Result |
