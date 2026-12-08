@@ -53,11 +53,33 @@ Source: **AUTH-1** = "Final Reconciliation Approval and Development Authorizatio
 | A13 | **Workout duration estimate** (provisional) = warm-up + Σ(working sets × expected set time) + prescribed rests + transitions. It is labelled an estimate and rounded, to avoid false precision. | §3 TR1 | TRAINING_PROGRAM |
 | A14 | **Not yet approved; review before the milestone that needs them:** minor-adjustment numeric bounds; equivalent-substitution mappings; muscle-up criteria; PR eligibility and calculation; explosiveness and mobility assessment protocols; recovery-v2 fixtures; the final coaching proposal schema; the private exercise-role mapping and phase-prescription matrix (before M2). None of these may be invented as owner prescriptions. | §4 | COACHING_ENGINE, ROADMAP |
 
-## Open clarifications (not yet decided)
+## Decisions D21–D24 (AUTH-2, resolving Q1–Q4)
 
-| ID | Question | Needed by |
+Source: **AUTH-2** = "PR #2 Review and M1 Implementation" (owner + ChatGPT, 2026-12-07). It approved the docs merge (PR #2, merge `d730877`) and authorized M1 only. The revised synchronization design (`ARCHITECTURE.md` §5) is **provisionally approved**, subject to the M3 tests for concurrency, snapshot boundaries, pagination and cursor recovery.
+
+| ID | Decision | Affects |
 |---|---|---|
-| Q1 | recovery-v1 treats a missing input as "no flag", so with no data V1 shows *Controlled training*. Under D3, V1.2 proposes to keep the v1 output for parity, label it **"No recovery data — standard prescription"**, and block any increase driven by recovery data. Does this satisfy "missing data is never favorable"? | M5 |
-| Q2 | Breakpoint between the mobile bottom tabs and the desktop sidebar (proposed: sidebar from 1024 px). | M1 |
-| Q3 | Add a GitHub Actions CI workflow for PRs in M1 (lint, typecheck, tests, build; no deploy). | M1 |
-| Q4 | Turn on GitHub secret scanning and push protection for the repo (a repository setting). | M1 |
+| D21 (Q1) | When recovery data is unavailable, show **"No recovery data — standard prescription."** Never imply optimal recovery or favorable readiness. The planned workout is allowed, with **no recovery-driven increases**, and a manual check-in is offered. | COACHING_ENGINE, PAGE_SPECIFICATIONS (M5) |
+| D22 (Q2) | Breakpoint **1024 CSS px**. Below it: mobile bottom navigation + header menu. At 1024 and above: desktop sidebar. Tested just above and below the breakpoint, and in landscape. | DESIGN_SYSTEM, M1 |
+| D23 (Q3) | **PR-only GitHub Actions CI**: lint, typecheck, unit tests, build, bundle size, accessibility, end-to-end, and the V1 regression suite. **No V1.2 deployment.** Runs on GitHub-hosted runners with their own browser and Python (no reliance on the owner's PC). | `.github/workflows/ci.yml` |
+| D24 (Q4) | Secret scanning and push protection, only if available at no cost. **Verified 2026-12-07:** both are already enabled on this public repository (free for public repos). No paid GitHub features. | AGENTS |
+
+## Review findings (REV-M1, independent ChatGPT review of PR #3, 2026-12-07)
+
+M1 received **conditional approval**, pending the accessibility correction below and final acceptance review. PR #3 stays unmerged until further authorization.
+
+| ID | Decision | Affects |
+|---|---|---|
+| D25 | **Navigation at large text sizes:** bottom-tab labels stay readable (no truncation, no reduced font size), all five destinations stay visible, targets stay at least 44×44, content is never hidden under the tabs, and narrow and landscape layouts stay usable. This uses an adaptive layout (tabs wrap onto more rows); the normal-size look is unchanged. The header and More menu must not clip at large text or short heights. Regression tests verify label visibility directly. Every axe "incomplete" item gets a documented manual outcome, and WCAG compliance is never claimed from automated scans alone. | M1, DESIGN_SYSTEM, `M1_ACCESSIBILITY_REVIEW.md` |
+| D26 | **ESLint override accepted as technical debt (provisional):**<br>• `eslint-plugin-jsx-a11y` 6.10.2 declares peer `eslint` ^3–^9; the project runs ESLint 10.15.0 through the npm `overrides` entry in `app/package.json`.<br>• Remove the override when jsx-a11y publishes a release that declares ESLint 10 support, or if the plugin breaks on ESLint 10.<br>• No unnecessary dependency overhaul. | `app/package.json`, HANDOFF |
+| D27 | **V1.1 physical-device acceptance:** the owner reports that all **11** V1.1 phone acceptance tests passed. This is recorded as **owner-reported** (not independently verified). | ACCEPTANCE_CRITERIA, ROADMAP |
+| D28 | **Production artwork:** all four artwork concepts are approved and packaged separately, held locally outside version control (`solo-virtus-artwork/`, git-ignored). They are **not integrated in M1**; integration needs its own authorization and records each asset's provenance and usage rights (D20, A9). | DESIGN_SYSTEM |
+
+## Open clarifications
+
+| ID | Question | Status |
+|---|---|---|
+| Q1 | Missing recovery data labelling | Resolved → D21 |
+| Q2 | Navigation breakpoint | Resolved → D22 |
+| Q3 | PR CI workflow | Resolved → D23 |
+| Q4 | Secret scanning / push protection | Resolved → D24 |

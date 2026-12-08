@@ -1,87 +1,105 @@
 # Handoff
 
-_Last updated: 2026-12-07 by Claude Code. V1.1 released; V1.2 docs finalized in a docs PR awaiting review. **No V1.2 application code has been written.**_
+_Last updated: 2026-12-07 by Claude Code. M1 (foundation shell) implemented. ChatGPT gave **conditional approval** (REV-M1). The required large-text navigation correction is pushed to PR #3, which is **not merged**. M2 not started._
 
 ## Current state
 
 | Item | State |
 |---|---|
-| Production | **V1.1 live** at https://clutchsolo.github.io/solo-virtus/. PR #1 merged as **`bca168e`** (merge commit). GitHub Pages ("deploy from branch", `main` /root) built `bca168e`; the live `index.html` is byte-identical to it. |
-| Owner phone smoke test | **Pending owner confirmation.** Not claimed. |
-| V1.2 docs | Branch `docs/v1.2-final`, PR for review. **Not merged.** |
-| V1.2 implementation | **Not started.** Each milestone needs individual authorization. Next: M1 (`docs/M1_PROPOSAL.md`). |
-| Supabase | The owner has a project named `solo-virtus`. **Not configured** (D13: only after M3 tests + approval). |
-| Garmin | No credentials (D18). |
+| Production | **V1.1** at https://clutchsolo.github.io/solo-virtus/ (`index.html`, merge `bca168e`). Unchanged by docs and M1: the live file still matches `bca168e`. |
+| Docs | PR #2 merged as **`d730877`** (AUTH-2). Q1–Q4 are recorded as D21–D24 in `DECISIONS.md`. |
+| **M1** | Branch `feat/v1.2-m1-foundation`, PR #3. The review correction (D25) is pushed and awaits final acceptance review and owner approval. **Do not merge, deploy or start M2 without authorization.** |
+| V1.1 phone acceptance | **All 11 tests passed, owner-reported** (D27) |
+| Production artwork | Four concepts approved, packaged locally in git-ignored `solo-virtus-artwork/`. **Not integrated** (D28). |
+| Supabase / Garmin | Not configured / no credentials |
 
-## V1.1 release record (2026-12-07)
+## M1: what exists (`app/`)
 
-**Preflight:**
-- PR head was the reviewed `9d0fd68`, and the merge was pinned to that SHA.
-- The PR contained only the approved 19 files.
-- Working tree clean.
-- Docs work preserved on a separate branch first.
+**Stack:**
+- Vite 8.3.8 + React 19.3.1 + TypeScript 6.0.3 (strict) + Tailwind 4.3.5
+- lucide-react 1.77.0
+- Self-hosted Fontsource fonts 5.3.0: Cinzel 500, Cormorant Garamond 600, Inter 400/500/600 (latin subsets)
 
-**Checks:**
+No router library: a ~20-line hash router (`src/app/router.ts`).
+
+**Design system:**
+- Tokens from `DESIGN_SYSTEM.md` in `src/index.css` (`@theme`).
+- One 1024 px breakpoint (D22).
+- Safe-area insets; focus rings; reduced motion disables all transitions.
+- Long words wrap (overflow-wrap).
+
+**Components:**
+- Primitives: `Card`, `Eyebrow`, `PageTitle`, `Unavailable` (`src/ui/primitives.tsx`).
+- `DoubleFlowIcon` with the exact approved SVG.
+- Navigation (`src/ui/layout/`):
+  - mobile header with a "More" disclosure menu: Coach, Schedule, Settings. Focus moves to the first item; Escape closes and restores focus; an outside tap or focus moving away closes it. The header is sticky only on viewports at least 512 px tall. The menu panel fits the screen and scrolls when short.
+  - header and tab heights are measured into scroll padding, so keyboard focus isn't hidden under them.
+  - 5 bottom tabs. At normal size they form one row; at large text sizes they wrap onto more rows instead of truncating (D25). The bar is sticky at the end of the page, so content is never hidden under it.
+  - a desktop sidebar with all 8 pages;
+  - a skip link;
+  - focus moves to the page title on navigation.
+
+**Pages:**
+- Eight placeholder pages with clearly labelled "Not yet available" states and their target milestone.
+- Today greets by local time window (A11), with **no name**.
+- No artwork; the personalized mockup isn't used.
+
+**Security:** the production build carries a strict CSP (`default-src 'self'`, `connect-src 'self'`), a no-referrer policy, and no third-party requests. Dev and preview servers bind to `127.0.0.1`.
+
+**CI:** `.github/workflows/ci.yml`, PR-only (D23). It runs two jobs on ubuntu-24.04:
+- **app:** lint, typecheck, unit tests, build, size, then Edge installed via Playwright for e2e + axe;
+- **v1:** Python + Edge → the 38 V1 tests.
+
+There is no deploy job.
+
+## M1 test results (local, Windows ARM64, Edge)
 
 | Check | Result |
 |---|---|
-| Regression suite | **38/38 passed** (`pytest tests -p no:playwright`) |
-| Plan equivalence vs V1.0 | **0 differences in 11,616 cases** (121 dates × 96 scenarios). Compared against a byte-exact copy of the previous `main`. The script stays outside the repo because it contains private dates. |
-| Prescriptions and meals | Byte-identical to V1.0 |
-| Privacy scan of the diff and tracked files | Clean: no private config, backups, photos (only a 1×1 test pixel), credentials or mockups. Date matches were only document dates. |
+| `npm run lint` (ESLint 10 + typescript-eslint + react-hooks + jsx-a11y strict) | Clean |
+| `npm run typecheck` | Clean |
+| `npm test` (Vitest) | **27/27**: greeting windows, token palette + WCAG contrast, Double Flow exact markup, no wheelchair icon, routes |
+| `npx playwright test` | **44/44** (11 screenshot captures skipped by design). Includes **14 tests added for the review fix**: tab labels readable (rendered, not truncated or shrunk, inside the link, on screen, uncovered, not overlapping) at 100/150/200% text on 8 mobile viewports plus 400% zoom; unchanged normal look; wrapping at 200%; header and More menu at large text and short heights; scroll padding. They fail on the original navigation (13 failures) and pass on the fix. Also covers: 320/390/768/1023/1024/1440 layouts; landscape 844×390, 667×375, 932×430; page zoom 200%/400%; text size 200%; content clear of the bottom nav; touch and keyboard reachability; header menu focus/Escape/outside; skip link; ≥44 px targets; reduced motion; unavailable states; greeting windows; Double Flow DOM; no third-party requests or console errors; CSP; fonts same-origin; axe |
+| axe-core (wcag2a/aa, 2.1, 2.2 aa, best-practice) | 18 scans (8 pages × phone/desktop, menu open, menu open at 200% text): **0 violations**, 570 passing rules, **1** "incomplete" item. The original 9 and the remaining 1 are all reviewed manually as passing in `M1_ACCESSIBILITY_REVIEW.md`. Automated checks don't establish full accessibility compliance. |
+| `npm run size` | Initial JS **72.0 KB gzip** (budget 250 KB). CSS 4.4 KB gzip. HTML 0.4 KB. Fonts 108.2 KB woff2 (all five load on Today). Initial transfer ≈ 185 KB. |
+| V1.1 production | Live `index.html` md5 matches `bca168e` |
+| `npm audit` | 0 vulnerabilities |
+| V1 suite | **38/38**; `index.html` and `tests/` unchanged |
 
-**Live verification:**
-- At 390×844 and 1280×800 in Edge with a fresh profile: page loads, no JS errors, all 7 tabs open, the "Setup needed" reminder appears, and IndexedDB `photos` and `meta` stores are created.
+Screenshots (synthetic clock, empty state): `docs/screenshots/m1/`, including the corrected navigation at 150% and 200% text (`*-text150.png`, `*-text200.png`).
 
-**Rollback:**
-1. On GitHub, open PR #1 and click **Revert**, then merge the revert PR. Pages redeploys V1.0.
-2. V1.0 reads the same localStorage. Photos moved to IndexedDB won't show in V1.0, but they are kept and reappear when V1.1 returns.
-3. Export a backup first.
+## Dependency notes
+- **TypeScript 6.0.3**, not 7.x: typescript-eslint 8.73 supports only TypeScript below 6.1.
+- **ESLint override, accepted as technical debt (D26):**
+  - **Affected package:** `eslint-plugin-jsx-a11y` 6.10.2, which declares peer `eslint` `^3 || … || ^9`.
+  - **Project setup:** the project runs `eslint` 10.15.0, because ESLint 9 is end-of-life. The other lint packages officially support 10:
+    - `@eslint/js` 10.0.1 (needs ^10);
+    - `typescript-eslint` 8.73.0 (^8.57 / ^9 / ^10);
+    - `eslint-plugin-react-hooks` 7.1.1 (up to ^10).
+  - **Mechanism:** `"overrides": { "eslint-plugin-jsx-a11y": { "eslint": "$eslint" } }` in `app/package.json` makes npm accept the unsupported peer range. Lint runs clean locally and in CI.
+  - **Remove the override when:**
+    1. jsx-a11y publishes a release whose peer range includes ESLint 10, then upgrade it and delete the entry; or
+    2. the plugin errors or silently stops reporting on ESLint 10. In that case pin ESLint 9 temporarily or replace the plugin, with owner approval.
+  - Check at each milestone's dependency review.
+- `playwright-core` is pinned to 1.65.1 so `@axe-core/playwright` uses the same copy, which avoids a type conflict.
+- **Licences:** MIT, ISC (lucide), Apache-2.0 (TypeScript, Playwright), OFL-1.1 (fonts; licence files ship in `app/public/licenses/`), MPL-2.0 (axe-core, dev/test only). All free.
+- Versions were chosen as the newest stable release published at least 14 days before 2026-12-07, and are pinned exactly (`.npmrc` `save-exact`), with the lockfile committed.
 
-## Owner actions (V1.1) ⚠
-1. **Phone smoke test** (checklist in the final report of this session). Report the results so they can be recorded here.
-2. **Enter the training phases** (Settings → Training phases) and **targets** (Settings → Targets) from the private profile.
-   - The progressive phase uses "Max 3 sets": do the lower private set counts by hand (D1).
-   - From the end of the last dated phase, add an open-ended "Full gym" phase.
-3. **Export an initial backup** (Settings → Export all data). Keep it outside the repo folder or in the ignored `solo-virtus-backups/`.
-4. Add the site to the phone's Home Screen.
+## Tooling
+- **Node v26.14.0 (LTS "Lithium") win32-arm64**, npm 11.21.3, at `C:\Program Files\nodejs`. A new terminal picks it up; older sessions may need the full path.
+- Git 2.56.1, gh 2.106.1, Python 3.12.10.
+- Docker and WSL not installed (D12 assessment unchanged; needed only from M3).
+- **GitHub:** secret scanning and push protection are already **enabled** (free for public repos; verified via the API).
 
-## V1.2 documentation (this session)
-- `MASTER_SPEC.md`: approved contract, verbatim, never edited.
-- New files:
-  - `DECISIONS.md`: register of D1–D20, A1–A14 and open clarifications Q1–Q4;
-  - `PAGE_SPECIFICATIONS.md`;
-  - `INTEGRATIONS.md`;
-  - `ACCEPTANCE_CRITERIA.md`;
-  - `M1_PROPOSAL.md`.
-- Rewritten: `ARCHITECTURE.md` (lossless commit-ordered change feed, offline/sign-out security, photos, ZIP backup, rollback after cut-over), `DATABASE_SCHEMA.md`, `DESIGN_SYSTEM.md`, `ROADMAP.md`, `COACHING_ENGINE.md`, `NUTRITION_PROGRAM.md`.
-- Updated: `TRAINING_PROGRAM.md` (V1 baseline kept; V2 model; personalized program private), `AGENTS.md`, `CLAUDE.md`, `README.md`, `.gitignore`.
-- `V1.2_RECONCILIATION_PLAN.md` is kept as a superseded review record, with private prescription details removed.
-- **Private** (git-ignored, not in any commit): `private/V1.2_PROGRAM_APPROVAL.md` holds the approved personalized program changes and the hydration target. The companion config stays outside the repo folder or in the ignored `solo-virtus-specification/`.
-
-## Tooling (checked 2026-12-07)
-
-| Tool | State |
-|---|---|
-| Git 2.56.1, gh 2.106.1 (authenticated), Python 3.12.10 + pytest/Playwright (Edge) | OK |
-| **Node.js / npm** | **Not installed.** Owner installs Node LTS (ARM64 build). Needed for M1. |
-| Docker | Not installed |
-| WSL | Not installed (`wsl --install` would need admin + reboot) |
-
-- **Platform:** Windows 11 Home build 26300, **ARM64 (Snapdragon X, 10 cores)**, 15.6 GB RAM, 765 GB free, hypervisor present.
-- **Docker assessment (D12):**
-  - Docker Desktop for Windows on Arm is officially **Early Access** and needs WSL 2.
-  - RAM meets Docker's 8 GB minimum.
-  - Whether Supabase's local images run on Windows ARM64 is **unverified**.
-  - Recommendation: before M3, try WSL 2 + Docker Desktop (owner-run, nothing automatic). If the Supabase local stack fails, use a separate free dev cloud project with synthetic data (D12). M1 and M2 don't need Docker.
-
-## Open items
-- Q1–Q4 in `DECISIONS.md` (Q2–Q4 needed before M1).
-- A14 items (role mapping and phase-prescription matrix before M2; coaching schema before M6; others before V1.3).
-- Supabase limits to be re-verified before production configuration. Garmin endpoints, metrics and limits unverified.
-- Old git history still contains early hard-coded personal values (owner accepted; no history rewrite).
+## Owner actions
+1. ~~V1.1 phone acceptance~~: done, all 11 tests passed (owner-reported). Keep exporting backups regularly.
+2. **Recommended:** move `solo-virtus-specification/`, `solo-virtus-backups/`, `solo-virtus-artwork/` and `solo-virtus-training/` out of the repo folder, e.g. to `Documents\SOLO-Virtus\`. They are git-ignored, but anything inside the repo folder can still be exposed by a local web server (the V1 test server and `python -m http.server` serve the repo root) or by a future deploy step that copies the folder. `private/` is likewise served by those local servers; keep the Python server on 127.0.0.1.
 
 ## Next steps
-1. Owner: phone smoke test + V1.1 setup + backup; install Node LTS.
-2. ChatGPT reviews the docs PR and `M1_PROPOSAL.md`. Owner answers Q2–Q4 and authorizes M1.
-3. After approval: merge the docs PR, then branch `feat/v1.2-m1-foundation` from `main`.
+1. ChatGPT runs the final acceptance review of the corrected PR #3 (D25, `M1_ACCESSIBILITY_REVIEW.md`, new screenshots). The owner authorizes the merge. **No merge, deploy or M2 before that.**
+2. **Before M2:**
+   - ChatGPT reviews the private exercise-role mapping and phase-prescription matrix (A14). I prepare it privately once asked.
+   - M2 authorization, covering:
+     - the Dexie schema;
+     - the V1 importer and fixtures;
+     - the ZIP backup library choice (`fflate`) and schema validation library (`zod`/`valibot`) licence and size review.

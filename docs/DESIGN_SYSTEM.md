@@ -50,7 +50,13 @@ Calendar category colors:
 - **Mobile:** bottom tabs for **Today, Train, Fuel, Recover, Progress**. The header has the wordmark plus a menu with **Coach, Schedule, Settings**.
   - The reference shows calendar and sliders icons in the header. Coach must be equally easy to find, e.g. a labelled menu.
 - **Desktop:** a persistent sidebar with all eight pages.
-- **Breakpoint:** proposed at 1024 px **[Q2]**.
+- **Breakpoint: 1024 CSS px** (D22). Below it: bottom tabs + header menu. From 1024: sidebar.
+- **Large text (D25):**
+  - At normal size, the bottom tabs are one row of five equal 64 px columns.
+  - When a label no longer fits its column, the tabs wrap onto more rows instead of truncating or shrinking text.
+  - The tab bar is sticky at the end of the page, so its full height is always reserved after the content.
+  - The header is sticky only on viewports at least 512 CSS px tall. On shorter screens it scrolls away.
+  - The More panel fits the screen width and scrolls if it's taller than the space below it.
 - Keyboard: visible focus rings; skip-to-content link; logical tab order.
 
 ## 6. Icons
@@ -79,6 +85,7 @@ Calendar category colors:
 - **Assets:** standalone, optimized local files with responsive crops, cached for offline use, and no artificial loading delays.
 - **Final artwork is supplied or approved separately.** Usage rights must be verified for every external source.
 - Until then, pages render **without** artwork. There are no lookalike placeholders.
+- **Status (D28, 2026-12-07):** all four production artwork concepts are approved and packaged separately (kept locally in the git-ignored `solo-virtus-artwork/`). They are **not integrated in M1**; integration is a later, separately authorized step.
 - **The personalized Today reference mockup is private and is never committed.** Any public reference must use synthetic data with no personal identifiers.
 
 ## 8. Motion and accessibility

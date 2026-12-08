@@ -63,7 +63,7 @@ Expands `MASTER_SPEC.md` §3 for V2, applying `DECISIONS.md`.
 ## Recover (R1–R4) — V1.2 manual; Garmin and recovery-v2 in V1.3
 - **Metrics (R1):** manual entry with source, timestamp and stale/missing indicators. Garmin sync arrives in V1.3 (D18); manual entry stays the permanent fallback.
 - **Recommendation (R2):** recovery-v1 with an expandable rationale that lists which rules fired (D3).
-  - With no data, the label is "No recovery data — standard prescription" (Q1).
+  - With no data, the label is "No recovery data — standard prescription." It never implies favorable readiness, allows the planned workout without recovery-driven increases, and offers a manual check-in (D21).
   - **Pain/illness gate** overrides everything and advises stopping and seeking appropriate assessment for concerning symptoms.
 - **Mobility (R3):** baseline scheduled routines with checklists and completion logging. Adaptive suggestions come in V1.3.
 - **Insights (R4):** V1.3, with sample counts, aligned dates and no causal claims.
