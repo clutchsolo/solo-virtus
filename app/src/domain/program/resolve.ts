@@ -1,4 +1,5 @@
 import { deepFreeze } from '../canonical';
+import { assertLocalDate } from '../dates';
 import type { Effort, ProgramContent, Role, Target } from './schema';
 
 // Pure plan resolution (M2_PROPOSAL §2.3). No I/O, no clock: the date is an argument.
@@ -12,18 +13,21 @@ type Exercise = ProgramContent['exercises'][number];
 
 /** ISO weekday (1 = Monday … 7 = Sunday) of a local calendar date. */
 export function isoWeekday(localDate: string): number {
+  assertLocalDate(localDate);
   const d = new Date(`${localDate}T00:00:00Z`).getUTCDay();
   return d === 0 ? 7 : d;
 }
 
 /** The phase containing a local date (inclusive start and end; `end: null` is open). */
 export function phaseFor(program: ProgramContent, localDate: string): Phase | null {
+  assertLocalDate(localDate);
   return program.phases.find((p) => p.start <= localDate && (p.end === null || localDate <= p.end)) ?? null;
 }
 
 export type VersionRef = { id: string; effective_from: string; import_seq: number; deleted_at?: string | null };
 /** The version in force on a date: greatest `effective_from` ≤ date; ties go to the later import. */
 export function versionFor<T extends VersionRef>(versions: readonly T[], localDate: string): T | null {
+  assertLocalDate(localDate);
   let best: T | null = null;
   for (const v of versions) {
     if (v.deleted_at || v.effective_from > localDate) continue;

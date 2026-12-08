@@ -12,6 +12,20 @@ const file = (mutate: (p: ReturnType<typeof syntheticProgram>) => void = () => {
 };
 const input = (page: Page) => page.getByLabel('Program file (.json)');
 const preview = (page: Page) => page.getByRole('region', { name: 'Import preview' });
+/** The profile registry (IndexedDB `sv2-registry`), read in the page. */
+const registry = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<{ dbName: string; boundUserId: unknown; bindingState: string }[]>((resolve, reject) => {
+        const req = indexedDB.open('sv2-registry');
+        req.onerror = () => reject(req.error);
+        req.onsuccess = () => {
+          const db = req.result;
+          const all = db.transaction('profiles').objectStore('profiles').getAll();
+          all.onsuccess = () => (db.close(), resolve(all.result));
+        };
+      }),
+  );
 
 async function openSettings(page: Page) {
   await page.goto('./#/settings');
@@ -40,8 +54,7 @@ test('preview, confirm, idempotent re-import and a new version', async ({ page }
   await page.getByRole('button', { name: 'Import program' }).click();
   await expect(page.getByRole('status')).toContainText('Imported.');
 
-  const registry = await page.evaluate(() => JSON.parse(localStorage.getItem('sv2:profiles') ?? '[]'));
-  expect(registry).toEqual([expect.objectContaining({ boundUserId: null, bindingState: 'unbound', dbName: expect.stringMatching(/^sv2-p-/) })]);
+  expect(await registry(page)).toEqual([expect.objectContaining({ boundUserId: null, bindingState: 'unbound', dbName: expect.stringMatching(/^sv2-p-/) })]);
 });
 
 test('an invalid file is rejected with readable problems and nothing is saved', async ({ page }) => {
@@ -84,7 +97,7 @@ test('V2 never touches V1 storage on the same origin and makes no outside reques
   }));
   expect(after.v1).toBe('{"days":{"2030-01-07":{}}}');
   expect(after.dbs).not.toContain('soloVirtus');
-  expect(after.dbs.every((n) => n?.startsWith('sv2-p-'))).toBe(true);
+  expect(after.dbs.every((n) => n === 'sv2-registry' || n?.startsWith('sv2-p-'))).toBe(true);
   expect(foreign).toEqual([]);
 });
 
@@ -119,4 +132,16 @@ test('the import screen is keyboard operable, has 44 px targets and no axe viola
   await expect(page.getByRole('alert')).toBeVisible();
   const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze();
   expect(r.violations.map((v) => v.id)).toEqual([]);
+});
+
+test('two tabs initializing at the same moment create one profile and one database (F2)', async ({ context }) => {
+  const [a, b] = [await context.newPage(), await context.newPage()];
+  await Promise.all([openSettings(a), openSettings(b)]);
+  await Promise.all([input(a).setInputFiles(file()), input(b).setInputFiles(file())]);
+  await expect(preview(a)).toBeVisible();
+  await expect(preview(b)).toBeVisible();
+  const entries = await registry(a);
+  const dbs = await a.evaluate(async () => (await indexedDB.databases()).map((d) => d.name).filter((n) => n?.startsWith('sv2-p-')));
+  expect(entries).toHaveLength(1);
+  expect(dbs).toEqual([entries[0]!.dbName]); // no orphaned profile database
 });

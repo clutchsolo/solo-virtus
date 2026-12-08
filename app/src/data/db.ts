@@ -103,11 +103,17 @@ export type OpenOptions<D extends Dexie> = {
   supportedVersion?: number;
 };
 
+export class SchemaMetadataError extends Error {
+  override name = 'SchemaMetadataError';
+}
+
 /**
- * Open a profile database and report its state (A23). Never deletes, resets or downgrades a database:
- * - a database written by a newer app → `update-required` (closed again without reading or writing data);
+ * Open a profile database and report its state (A23, review F6). Never deletes, resets, downgrades or
+ * overwrites a database. Every failure path closes the connection it opened:
+ * - written by a newer app → `update-required` (closed again without reading or writing records);
  * - an upgrade blocked by an older connection in another tab → `blocked`;
- * - a `versionchange` from another tab closes this connection and calls `onClosedByOtherTab`.
+ * - missing, malformed or unreadable schema metadata, or any other failure → `error`;
+ * - a `versionchange` from another tab later closes this connection and calls `onClosedByOtherTab`.
  */
 export async function openProfileDb<D extends Dexie = SvDb>(name: string, opts: OpenOptions<D> = {}): Promise<OpenResult<D>> {
   const db = opts.create ? opts.create(name) : (new SvDb(name) as unknown as D);
@@ -130,15 +136,20 @@ export async function openProfileDb<D extends Dexie = SvDb>(name: string, opts: 
       db.close();
       return { status: 'blocked' };
     }
+    const meta = await db.table('meta').get('schema');
+    const found = (meta as MetaRow | undefined)?.value;
+    if (meta === undefined) throw new SchemaMetadataError('Schema metadata is missing; the database was not changed.');
+    if (typeof found !== 'number' || !Number.isInteger(found) || found < 1) throw new SchemaMetadataError(`Schema metadata is malformed (${JSON.stringify(found)}); the database was not changed.`);
+    if (found > supported) {
+      db.close();
+      return { status: 'update-required', found, supported };
+    }
+    if (found < db.verno) throw new SchemaMetadataError(`Schema metadata (${found}) is older than the opened version (${db.verno}); the database was not changed.`);
+    return { status: 'ready', db };
   } catch (error) {
+    db.close();
     if (blocked) return { status: 'blocked' };
     if ((error as Error)?.name === 'VersionError') return { status: 'update-required', found: Number.NaN, supported };
     return { status: 'error', error };
   }
-  const found = Number((await db.table('meta').get('schema'))?.value ?? db.verno);
-  if (found > supported) {
-    db.close();
-    return { status: 'update-required', found, supported };
-  }
-  return { status: 'ready', db };
 }

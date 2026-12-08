@@ -3,22 +3,21 @@ import { describe, expect, it } from 'vitest';
 import { canonicalJson } from '../domain/canonical';
 import type { ProgramContent } from '../domain/program/schema';
 import { syntheticProgram } from '../test/syntheticProgram';
-import { openProfileDb, type ExerciseRow, type SvDb } from './db';
+import { type ExerciseRow, type ProgramRow, type SvDb } from './db';
 import { logicalDump } from './dump';
-import { ImmutableError, StalePreviewError } from './errors';
-import { exerciseId } from './ids';
-import { confirmProgramImport, previewProgramImport, programVersions, type ImportPreview } from './programImport';
-import { Repository } from './repo';
+import { ImmutableError, NotFoundError, PreviewIntegrityError, ProfileMismatchError, StalePreviewError } from './errors';
+import { exerciseId, programId } from './ids';
+import { checkPreviewContent, confirmProgramImport, previewProgramImport, programVersions, type ImportPreview, type ValidPreview } from './programImport';
+import type { Repository } from './repo';
 import { planSession, recordSkillStage } from './sessions';
+import { freshProfileDb, seed } from './testSupport';
 
 // M2-09 (A16 immutable versions, idempotence, renames, effective dates, A21 stale previews),
 // fault injection for imports, M2-32 no resurrection, snapshots never rewritten.
 
-let n = 0;
 async function setup(onStep?: (s: string) => void): Promise<{ db: SvDb; repo: Repository }> {
-  const r = await openProfileDb(`sv2-import-${++n}-${Math.random().toString(36).slice(2)}`);
-  if (r.status !== 'ready') throw new Error(r.status);
-  return { db: r.db, repo: new Repository(r.db, 'p1', onStep ? { onStep } : {}) };
+  const { db, repo } = await freshProfileDb(onStep);
+  return { db, repo };
 }
 const text = (mutate: (p: ReturnType<typeof syntheticProgram>) => void = () => {}) => {
   const p = syntheticProgram();
@@ -116,7 +115,7 @@ describe('stale previews and conflicts (A21)', () => {
   it('a preview is rejected if any data changed before confirmation', async () => {
     const { db, repo } = await setup();
     const preview = ok(await previewProgramImport(repo, text()));
-    await repo.create('programs', { key: 'unrelated', name: 'Other' } as never, { source: 'manual' }); // e.g. another tab
+    await seed(repo, 'programs', { key: 'unrelated', name: 'Other' }); // e.g. another tab
     await expect(confirmProgramImport(repo, preview, { effectiveFrom: '2030-01-01' })).rejects.toBeInstanceOf(StalePreviewError);
     expect(await db.program_versions.count()).toBe(0);
     const fresh = ok(await previewProgramImport(repo, text()));
@@ -135,7 +134,12 @@ describe('stale previews and conflicts (A21)', () => {
 
   it('rejects a malformed effective date', async () => {
     const { db, repo } = await setup();
-    await expect(confirmProgramImport(repo, ok(await previewProgramImport(repo, text())), { effectiveFrom: '01/01/2030' })).rejects.toThrow(RangeError);
+    const preview = ok(await previewProgramImport(repo, text()));
+    for (const bad of ['01/01/2030', '2030-02-29', '2028-02-30', '2030-13-01', '2030-04-31', '2030-00-10', '2030-1-1', '']) {
+      await expect(confirmProgramImport(repo, preview, { effectiveFrom: bad }), bad).rejects.toThrow(/real calendar date/);
+    }
+    expect(await db.program_versions.count()).toBe(0);
+    expect((await confirmProgramImport(repo, preview, { effectiveFrom: '2028-02-29' })).changed).toBe(true); // a real leap day
     db.close();
   });
 });
@@ -197,6 +201,133 @@ describe('sessions and manual skill stages', () => {
     const r = await recordSkillStage(repo, versionId, 'demo-pathway', 'foundation', 'set by owner');
     expect(r).toMatchObject({ pathway_key: 'demo-pathway', stage_key: 'foundation', source: 'manual' });
     expect(await db.skill_stage_log.count()).toBe(1);
+    db.close();
+  });
+});
+
+describe('deleted programs stay deleted unless explicitly restored (F3)', () => {
+  it('a new or identical version for a deleted program is refused; sessions and skill stages too; history kept', async () => {
+    const { db, repo } = await setup();
+    const v1 = await importText(repo, text());
+    const pid = programId('demo');
+    const prog = (await db.programs.get(pid)) as ProgramRow;
+    await repo.remove('programs', pid, prog.revision, 'owner deleted');
+    await expect(planSession(repo, 'demo', '2030-01-07')).rejects.toThrow(/deleted/);
+    await expect(recordSkillStage(repo, v1.versionId, 'demo-pathway', 'foundation')).rejects.toThrow(/deleted/);
+
+    const changed = ok(await previewProgramImport(repo, text((p) => (p.program.name = 'Changed'))));
+    expect(changed).toMatchObject({ status: 'new-version', programDeleted: true });
+    await expect(confirmProgramImport(repo, changed, { effectiveFrom: '2030-02-01' })).rejects.toThrow(/was deleted on this device/);
+    const identical = ok(await previewProgramImport(repo, text()));
+    await expect(confirmProgramImport(repo, identical, { effectiveFrom: '2030-02-01' })).rejects.toThrow(/was deleted on this device/);
+    expect(await db.program_versions.count()).toBe(1);
+    expect((await db.programs.get(pid))!.deleted_at).not.toBeNull();
+    expect(await db.sessions.count()).toBe(0);
+    db.close();
+  });
+
+  it('explicit restore revives the program (revisioned), keeps old versions and adds the new one', async () => {
+    const { db, repo } = await setup();
+    const v1 = await importText(repo, text());
+    const pid = programId('demo');
+    await repo.remove('programs', pid, 1, 'owner deleted');
+    const changed = ok(await previewProgramImport(repo, text((p) => (p.program.name = 'Changed'))));
+    const r = await confirmProgramImport(repo, changed, { effectiveFrom: '2030-02-01', restoreDeletedProgram: true });
+    expect(r.changed).toBe(true);
+    expect(await db.programs.get(pid)).toMatchObject({ deleted_at: null, name: 'Changed', revision: 3 });
+    expect((await programVersions(repo, 'demo')).map((v) => v.id)).toEqual([v1.versionId, r.versionId]);
+    expect(await db.record_revisions.where('[table+row_id]').equals(['programs', pid]).count()).toBe(2);
+    expect((await planSession(repo, 'demo', '2030-02-04')).program_version_id).toBe(r.versionId);
+    db.close();
+  });
+});
+
+describe('preview integrity (F4)', () => {
+  it('previews are frozen: mutating one throws', async () => {
+    const { db, repo } = await setup();
+    const p = ok(await previewProgramImport(repo, text()));
+    expect(Object.isFrozen(p) && Object.isFrozen(p.content) && Object.isFrozen(p.content.prescriptions[0])).toBe(true);
+    expect(() => ((p as { contentSha256: string }).contentSha256 = 'x')).toThrow(TypeError);
+    expect(() => ((p.content.prescriptions[0]!.by_phase as Record<string, unknown>).base = { sets: 50 })).toThrow(TypeError);
+    db.close();
+  });
+
+  it('a forged or copied preview is refused, even with valid content', async () => {
+    const { db, repo } = await setup();
+    const p = ok(await previewProgramImport(repo, text()));
+    const forged = structuredClone(p) as ValidPreview;
+    await expect(confirmProgramImport(repo, forged, { effectiveFrom: '2030-01-01' })).rejects.toBeInstanceOf(PreviewIntegrityError);
+    expect(await db.program_versions.count()).toBe(0);
+    db.close();
+  });
+
+  it('a preview from another profile cannot be confirmed in this one', async () => {
+    const a = await setup();
+    const b = await setup();
+    const p = ok(await previewProgramImport(a.repo, text()));
+    await expect(confirmProgramImport(b.repo, p, { effectiveFrom: '2030-01-01' })).rejects.toBeInstanceOf(ProfileMismatchError);
+    expect(await b.db.program_versions.count()).toBe(0);
+    a.db.close();
+    b.db.close();
+  });
+
+  it('content checks catch invalid content, wrong hashes and mismatched identifiers', async () => {
+    const { db, repo } = await setup();
+    const good = structuredClone(ok(await previewProgramImport(repo, text()))) as ValidPreview;
+    await expect(checkPreviewContent(good)).resolves.toBeTruthy();
+    const invalid = structuredClone(good);
+    (invalid.content.prescriptions[0] as { exercise: string }).exercise = 'missing';
+    await expect(checkPreviewContent(invalid)).rejects.toThrow(/no longer valid/);
+    const changedSets = structuredClone(good);
+    (changedSets.content.prescriptions[1]!.by_phase as Record<string, unknown>).base = { sets: 5 }; // valid but different
+    await expect(checkPreviewContent(changedSets)).rejects.toThrow(/checksum/);
+    await expect(checkPreviewContent({ ...good, contentSha256: '0'.repeat(64) })).rejects.toThrow(/checksum/);
+    await expect(checkPreviewContent({ ...good, programId: programId('other') })).rejects.toThrow(/identifiers/);
+    await expect(checkPreviewContent({ ...good, versionId: programId('other') })).rejects.toThrow(/identifiers/);
+    db.close();
+  });
+
+  it('deleted-exercise restoration is decided from the database at confirm time, not from the preview', async () => {
+    const { db, repo } = await setup();
+    await importText(repo, text());
+    const preview = ok(await previewProgramImport(repo, text((p) => (p.program.name = 'v2'))));
+    expect(preview.deletedExercises).toEqual([]);
+    // Delete an exercise after the preview, then put the counter back so the stale-preview check alone
+    // would not notice: confirm must still see the deletion in the database.
+    const counter = await repo.changeCounter();
+    await repo.remove('exercises', exerciseId('demo', 'demo-calf'), 1, 'owner deleted');
+    await db.meta.put({ key: 'change_counter', value: counter });
+    await expect(confirmProgramImport(repo, preview, { effectiveFrom: '2030-02-01' })).rejects.toThrow(/Deleted exercises would be restored \(demo-calf\)/);
+    db.close();
+  });
+});
+
+describe('sessions and dates (F1, F5)', () => {
+  it('session dates must be real calendar dates; unknown programs are reported', async () => {
+    const { db, repo } = await setup();
+    await importText(repo, text());
+    for (const bad of ['2030-02-30', '2030-13-01', 'tomorrow']) await expect(planSession(repo, 'demo', bad), bad).rejects.toThrow(/real calendar date/);
+    await expect(planSession(repo, 'nope', '2030-01-07')).rejects.toBeInstanceOf(NotFoundError);
+    db.close();
+  });
+
+  it('sessions planned while an import commits always snapshot one whole, existing version', async () => {
+    const { db, repo } = await setup();
+    await importText(repo, text(), '2030-01-01');
+    const preview = ok(await previewProgramImport(repo, text((p) => (p.exercises[0]!.name = 'Renamed squat'))));
+    const results = await Promise.allSettled([
+      planSession(repo, 'demo', '2030-02-04'),
+      confirmProgramImport(repo, preview, { effectiveFrom: '2030-02-01' }),
+      planSession(repo, 'demo', '2030-02-04'),
+    ]);
+    const imp = results[1]!;
+    if (imp.status === 'rejected') expect(imp.reason).toBeInstanceOf(StalePreviewError); // never a partial import
+    const versions = await programVersions(repo, 'demo');
+    for (const r of [results[0]!, results[2]!]) {
+      expect(r.status).toBe('fulfilled');
+      const snap = (r as PromiseFulfilledResult<{ prescription_snapshot: unknown }>).value.prescription_snapshot as { program_version_id: string; content_sha256: string };
+      expect(snap.content_sha256).toBe(versions.find((v) => v.id === snap.program_version_id)!.content_sha256);
+    }
     db.close();
   });
 });

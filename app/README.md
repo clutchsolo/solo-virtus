@@ -35,7 +35,7 @@ SV_PROGRAM_FILE=<path>/solo-virtus-program.v1.json SV_PROGRAM_REPORT=<path>/repo
 | Folder | What it holds |
 |---|---|
 | `src/domain/` | Pure functions: units and loads (`units.ts`), canonical JSON and SHA-256, program schema (`program/schema.ts`), resolver and snapshots (`program/resolve.ts`) |
-| `src/data/` | Dexie database and open states (`db.ts`), profile registry, the repository (the only write path), program import, sessions |
+| `src/data/` | Dexie database and open states (`db.ts`), profile registry (IndexedDB `sv2-registry`), the repository (the only write path; low-level steps on `repo.internal`, lint-restricted to `src/data`), program import, sessions |
 | `src/pages/settings/ProgramImport.tsx` | The lazy-loaded import screen |
 | `src/test/` | Synthetic fixtures (tests only; never bundled) |
 

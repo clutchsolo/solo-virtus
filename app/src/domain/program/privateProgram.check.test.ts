@@ -2,6 +2,7 @@ import 'fake-indexeddb/auto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { openProfileDb } from '../../data/db';
+import { newId } from '../../data/ids';
 import { confirmProgramImport, previewProgramImport } from '../../data/programImport';
 import { Repository } from '../../data/repo';
 import { canonicalJson, sha256Hex } from '../canonical';
@@ -69,9 +70,10 @@ describe.skipIf(!file)('private program file validation', () => {
     report.pending = p.pending;
 
     // Through the real import path, in a throwaway in-memory database: new program, then idempotent.
-    const opened = await openProfileDb(`sv2-check-${Date.now()}`);
+    const checkProfile = newId();
+    const opened = await openProfileDb(`sv2-p-${checkProfile}`);
     if (opened.status !== 'ready') throw new Error(opened.status);
-    const repo = new Repository(opened.db, 'check');
+    const repo = new Repository(opened.db, checkProfile);
     const first = await previewProgramImport(repo, text);
     if (!first.ok) throw new Error('preview failed');
     const imported = await confirmProgramImport(repo, first, { effectiveFrom: p.phases[0]!.start });

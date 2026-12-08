@@ -1,8 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { openProfileDb, type SvDb } from '../../data/db';
-import { ImmutableError, StalePreviewError, StorageFullError } from '../../data/errors';
-import { confirmProgramImport, previewProgramImport, type ImportPreview } from '../../data/programImport';
-import { defaultProfile, listProfiles, type ProfileEntry } from '../../data/profiles';
+import { ImmutableError, PreviewIntegrityError, ProfileMismatchError, StalePreviewError, StorageFullError } from '../../data/errors';
+import { confirmProgramImport, previewProgramImport, type ValidPreview } from '../../data/programImport';
+import { REGISTRY_DB, ensureDefaultProfile, listProfiles, unlistedProfileDatabases, type ProfileEntry } from '../../data/profiles';
 import { Repository } from '../../data/repo';
 import { Card, Eyebrow } from '../../ui/primitives';
 
@@ -13,7 +13,7 @@ type Ready = { profile: ProfileEntry; db: SvDb; repo: Repository };
 type Phase =
   | { kind: 'idle' }
   | { kind: 'busy'; message: string }
-  | { kind: 'preview'; preview: Extract<ImportPreview, { ok: true }>; fileName: string }
+  | { kind: 'preview'; preview: ValidPreview; fileName: string }
   | { kind: 'invalid'; issues: { path: string; message: string }[]; fileName: string }
   | { kind: 'done'; message: string }
   | { kind: 'error'; message: string };
@@ -39,28 +39,33 @@ function localToday(now = new Date()): string {
 /** Plain-language storage status for this device (never throws). */
 async function describeStorage(): Promise<string> {
   try {
-    const has = listProfiles().length > 0;
+    // Read-only: merely visiting Settings must not create the registry database.
+    const exists = (await indexedDB.databases?.())?.some((d) => d.name === REGISTRY_DB) ?? false;
+    const has = exists && (await listProfiles()).length > 0;
+    const unlisted = exists ? (await unlistedProfileDatabases()).length : 0;
     const persisted = (await navigator.storage?.persisted?.()) ?? false;
     const est = await navigator.storage?.estimate?.();
     const used = est?.usage !== undefined ? `${(est.usage / 1024 / 1024).toFixed(1)} MB used` : 'usage unknown';
-    return `${has ? 'Local data exists on this device' : 'No local data yet'} · ${used} · ${persisted ? 'protected from automatic clearing' : 'the browser may clear it under storage pressure'}`;
+    const extra = unlisted ? ` · ${unlisted} local database(s) not in the profile list (kept, not deleted)` : '';
+    return `${has ? 'Local data exists on this device' : 'No local data yet'} · ${used} · ${persisted ? 'protected from automatic clearing' : 'the browser may clear it under storage pressure'}${extra}`;
   } catch (e) {
     return (e as Error).message;
   }
 }
 
 async function openDefault(onClosed: () => void): Promise<Ready> {
-  const profile = defaultProfile();
+  const profile = await ensureDefaultProfile();
   const r = await openProfileDb(profile.dbName, { onClosedByOtherTab: onClosed });
   if (r.status === 'ready') return { profile, db: r.db, repo: new Repository(r.db, profile.profileId) };
   throw new Error(r.status === 'error' ? `Could not open local data: ${String((r.error as Error)?.message ?? r.error)}` : OPEN_ERRORS[r.status]);
 }
 
 export default function ProgramImport() {
-  const ids = { file: useId(), date: useId(), restore: useId(), heading: useId() };
+  const ids = { file: useId(), date: useId(), restore: useId(), restoreProgram: useId(), heading: useId() };
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
   const [effectiveFrom, setEffectiveFrom] = useState(localToday);
   const [restoreDeleted, setRestoreDeleted] = useState(false);
+  const [restoreProgram, setRestoreProgram] = useState(false);
   const [storage, setStorage] = useState<string>('Checking…');
   const ready = useRef<Ready | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -89,6 +94,7 @@ export default function ProgramImport() {
   async function onFile(file: File | undefined) {
     if (!file) return;
     setRestoreDeleted(false);
+    setRestoreProgram(false);
     setPhase({ kind: 'busy', message: 'Checking the file…' });
     try {
       const preview = await previewProgramImport(await repo(), await file.text());
@@ -104,11 +110,13 @@ export default function ProgramImport() {
     setPhase({ kind: 'busy', message: 'Importing…' });
     try {
       await navigator.storage?.persist?.().catch(() => false);
-      const r = await confirmProgramImport(await repo(), phase.preview, { effectiveFrom, restoreDeletedExercises: restoreDeleted });
+      const r = await confirmProgramImport(await repo(), phase.preview, { effectiveFrom, restoreDeletedExercises: restoreDeleted, restoreDeletedProgram: restoreProgram });
       setPhase({ kind: 'done', message: r.changed ? `Imported. This version applies from ${effectiveFrom}.` : 'No changes: this exact program content was already imported.' });
     } catch (e) {
       const message =
-        e instanceof StalePreviewError || e instanceof StorageFullError || e instanceof ImmutableError ? e.message : `Not imported: ${(e as Error).message}`;
+        e instanceof StalePreviewError || e instanceof StorageFullError || e instanceof ImmutableError || e instanceof PreviewIntegrityError || e instanceof ProfileMismatchError
+          ? e.message
+          : `Not imported: ${(e as Error).message}`;
       setPhase({ kind: 'error', message });
     }
     if (fileInput.current) fileInput.current.value = '';
@@ -202,6 +210,14 @@ export default function ProgramImport() {
                 </ul>
               </div>
             )}
+            {phase.preview.programDeleted && (
+              <div className="flex min-h-11 items-center gap-3">
+                <input id={ids.restoreProgram} type="checkbox" checked={restoreProgram} onChange={(e) => setRestoreProgram(e.target.checked)} className="size-5 accent-bronze" />
+                <label htmlFor={ids.restoreProgram} className="text-sm text-marble">
+                  This program was deleted on this device. Restore it (its history is kept)
+                </label>
+              </div>
+            )}
             {phase.preview.deletedExercises.length > 0 && (
               <div className="flex min-h-11 items-center gap-3">
                 <input id={ids.restore} type="checkbox" checked={restoreDeleted} onChange={(e) => setRestoreDeleted(e.target.checked)} className="size-5 accent-bronze" />
@@ -210,7 +226,7 @@ export default function ProgramImport() {
                 </label>
               </div>
             )}
-            {phase.preview.status === 'new-program' || phase.preview.status === 'new-version' ? (
+            {phase.preview.status === 'new-program' || phase.preview.status === 'new-version' || phase.preview.programDeleted ? (
               <>
                 <div>
                   <label htmlFor={ids.date} className="block text-sm font-medium text-marble">

@@ -94,7 +94,7 @@ Derived values (PRs, averages, trends, weekly objectives) are **computed from so
 
 ## 4. Dexie (local)
 
-- Databases are per local profile: `sv2-p-<profileId>`. The profile registry is `localStorage['sv2:profiles']` (O-1). Binding to an account happens only by explicit confirmation (A15, M3).
+- Databases are per local profile: `sv2-p-<profileId>`. The profile registry is the IndexedDB database `sv2-registry` (O-1, refined by AUTH-5 F2: localStorage isn't atomic across tabs). Binding to an account happens only by explicit confirmation (A15, M3).
 - An open returns `ready`, `update-required`, `blocked`, `closed-by-other-tab` or `error` (A23). It never resets automatically.
 - Each schema change is a new `db.version(n).stores(...).upgrade(...)`. Upgrades are additive and idempotent, and each has a fixture test that opens data from the previous version.
 - The outbox entry is written in the same transaction as the record.

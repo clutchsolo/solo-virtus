@@ -3,13 +3,13 @@ import { Dexie } from 'dexie';
 import { describe, expect, it, vi } from 'vitest';
 import { DB_VERSION, SCHEMA_V1, SvDb, openProfileDb } from './db';
 import { logicalDump } from './dump';
-import { REGISTRY_KEY, RegistryUnreadableError, createProfile, defaultProfile, listProfiles, type KeyValueStore } from './profiles';
+import { newId } from './ids';
 import { Repository } from './repo';
+import { seed } from './testSupport';
 
-// M2-01 (schema and upgrades), M2-27 (profile isolation, no automatic binding), M2-31 (A23 compatibility).
+// M2-01 (schema and upgrades), M2-27 (profile isolation), M2-31 (A23 compatibility), F6 (open errors).
 
-let n = 0;
-const uniqueName = () => `sv2-test-db-${++n}-${Math.random().toString(36).slice(2)}`;
+const uniqueName = () => `sv2-p-${newId()}`;
 
 /** Test-only next version: adds a store and records schema 2, exactly as a real upgrade would. */
 class SvDbV2 extends SvDb {
@@ -24,9 +24,10 @@ class SvDbV2 extends SvDb {
 async function seededV1(name: string) {
   const opened = await openProfileDb(name);
   if (opened.status !== 'ready') throw new Error(opened.status);
-  const repo = new Repository(opened.db, 'p1');
-  await repo.create('programs', { key: 'demo', name: 'Demo' } as never, { source: 'manual' });
-  await repo.create('sessions', { local_date: '2030-01-07', status: 'planned', program_version_id: 'x', prescription_snapshot: { a: 1 } } as never, { source: 'manual' });
+  const repo = new Repository(opened.db, name.slice('sv2-p-'.length));
+  const p = await seed(repo, 'programs', { key: 'demo', name: 'Demo' });
+  await seed(repo, 'program_versions', { id: 'v1', program_id: p.id, program_key: 'demo', content_sha256: 'x', effective_from: '2030-01-01', import_seq: 1, format_version: 1, content: {} });
+  await seed(repo, 'sessions', { local_date: '2030-01-07', status: 'planned', program_version_id: 'v1', prescription_snapshot: { a: 1 } });
   return opened.db;
 }
 
@@ -145,44 +146,85 @@ describe('database compatibility (A23, M2-31)', () => {
   });
 });
 
-describe('profiles (O-1, A15, M2-27)', () => {
-  const memory = (): KeyValueStore & { data: Map<string, string> } => {
-    const data = new Map<string, string>();
-    return { data, getItem: (k) => data.get(k) ?? null, setItem: (k, v) => void data.set(k, v) };
-  };
-
-  it('creates unbound profiles with their own database names; nothing binds automatically', () => {
-    const kv = memory();
-    expect(listProfiles(kv)).toEqual([]);
-    const a = defaultProfile(kv);
-    expect(defaultProfile(kv)).toEqual(a);
-    const b = createProfile('Second', kv);
-    expect(a.dbName).toBe(`sv2-p-${a.profileId}`);
-    expect(b.dbName).not.toBe(a.dbName);
-    for (const p of listProfiles(kv)) expect(p).toMatchObject({ boundUserId: null, bindingState: 'unbound' });
-  });
-
-  it('refuses to overwrite an unreadable registry', () => {
-    const kv = memory();
-    kv.setItem(REGISTRY_KEY, '{broken');
-    expect(() => listProfiles(kv)).toThrow(RegistryUnreadableError);
-    expect(() => createProfile('x', kv)).toThrow(RegistryUnreadableError);
-    expect(kv.getItem(REGISTRY_KEY)).toBe('{broken');
-    kv.setItem(REGISTRY_KEY, JSON.stringify([{ profileId: 'a', dbName: 'sv2-p-OTHER' }]));
-    expect(() => listProfiles(kv)).toThrow(RegistryUnreadableError);
-  });
-
-  it('profiles are isolated: separate databases, no cross-profile reads', async () => {
-    const kv = memory();
-    const a = createProfile('A', kv);
-    const b = createProfile('B', kv);
-    const da = await openProfileDb(a.dbName);
-    const dbb = await openProfileDb(b.dbName);
+describe('profile isolation (M2-27)', () => {
+  it('profiles have separate databases: no cross-profile reads', async () => {
+    const [a, b] = [newId(), newId()];
+    const da = await openProfileDb(`sv2-p-${a}`);
+    const dbb = await openProfileDb(`sv2-p-${b}`);
     if (da.status !== 'ready' || dbb.status !== 'ready') throw new Error('open failed');
-    await new Repository(da.db, a.profileId).create('programs', { key: 'only-a', name: 'A' } as never, { source: 'manual' });
+    await seed(new Repository(da.db, a), 'programs', { key: 'only-a', name: 'A' });
     expect(await dbb.db.programs.toArray()).toEqual([]);
-    expect((await da.db.programs.toArray())[0]).toMatchObject({ profile_id: a.profileId, owner_id: null });
+    expect((await da.db.programs.toArray())[0]).toMatchObject({ profile_id: a, owner_id: null });
     da.db.close();
     dbb.db.close();
+  });
+});
+
+describe('open errors are controlled (F6)', () => {
+  /** Write directly with raw IndexedDB, bypassing the app (simulates corruption or another tool). */
+  async function rawMeta(name: string, mutate: (store: IDBObjectStore) => void) {
+    const conn = await new Promise<IDBDatabase>((resolve, reject) => {
+      const req = indexedDB.open(name);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    await new Promise<void>((resolve, reject) => {
+      const tx = conn.transaction('meta', 'readwrite');
+      mutate(tx.objectStore('meta'));
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    conn.close();
+  }
+
+  for (const [label, mutate] of [
+    ['missing schema metadata', (st: IDBObjectStore) => st.delete('schema')],
+    ['malformed schema metadata (text)', (st: IDBObjectStore) => st.put({ key: 'schema', value: 'abc' })],
+    ['malformed schema metadata (zero)', (st: IDBObjectStore) => st.put({ key: 'schema', value: 0 })],
+    ['malformed schema metadata (fraction)', (st: IDBObjectStore) => st.put({ key: 'schema', value: 1.5 })],
+  ] as const) {
+    it(`${label} → error result, connection closed, data untouched`, async () => {
+      const name = uniqueName();
+      const v1 = await seededV1(name);
+      v1.close();
+      await rawMeta(name, mutate);
+      const r = await openProfileDb(name);
+      expect(r).toMatchObject({ status: 'error', error: expect.objectContaining({ name: 'SchemaMetadataError' }) });
+      // Data still there and the database was not deleted or reset.
+      expect(await Dexie.exists(name)).toBe(true);
+      const raw = new Dexie(name);
+      await raw.open();
+      expect(await raw.table('programs').count()).toBe(1);
+      raw.close();
+    });
+  }
+
+  it('a failure while reading metadata → error result and the connection is closed', async () => {
+    const name = uniqueName();
+    let created: SvDb | undefined;
+    const r = await openProfileDb(name, {
+      create: (n) => {
+        created = new SvDb(n);
+        const real = created.table.bind(created);
+        created.table = ((t: string) => (t === 'meta' ? { get: () => Promise.reject(new Error('disk read failed')) } : real(t))) as typeof created.table;
+        return created;
+      },
+    });
+    expect(r).toMatchObject({ status: 'error', error: expect.objectContaining({ message: 'disk read failed' }) });
+    expect(created!.isOpen()).toBe(false);
+  });
+
+  it('a blocked open closes its own connection (no leaked connection keeps blocking)', async () => {
+    const name = uniqueName();
+    (await seededV1(name)).close();
+    const stale = await new Promise<IDBDatabase>((resolve) => {
+      const req = indexedDB.open(name);
+      req.onsuccess = () => resolve(req.result);
+    });
+    let mine: SvDbV2 | undefined;
+    const r = await openProfileDb(name, { create: (x) => (mine = new SvDbV2(x)), supportedVersion: 2 });
+    expect(r.status).toBe('blocked');
+    expect(mine!.isOpen()).toBe(false);
+    stale.close();
   });
 });

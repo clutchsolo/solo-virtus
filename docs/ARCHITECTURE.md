@@ -99,7 +99,7 @@ Rules:
 - Dev servers bind to `127.0.0.1`.
 
 ### 4.1 Local database lifecycle (M2a; A15, A23)
-- **Profile registry:** `localStorage['sv2:profiles']`, with one database per profile, `sv2-p-<profileId>` (O-1).
+- **Profile registry:** a dedicated IndexedDB database `sv2-registry` (AUTH-5 F2; cross-tab atomic), with one database per profile, `sv2-p-<profileId>` (O-1).
   - Each profile has `boundUserId` (null until M3).
   - **No automatic binding (A15).**
 - **Open states:**

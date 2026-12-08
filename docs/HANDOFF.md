@@ -1,6 +1,6 @@
 # Handoff
 
-_Last updated: 2026-12-07 by Claude Code. **M1 complete** (`64011cd`). **M2 planning merged** (PR #4 → `a51977a`, AUTH-4). **M2a implemented**: the PR on `feat/v1.2-m2-data-layer` is open for ChatGPT review. **Do not merge it, or start M2b, without authorization.** The V1.2 app is not deployed._
+_Last updated: 2026-12-07 by Claude Code. **M1 complete** (`64011cd`). **M2 planning merged** (`a51977a`). **M2a (PR #5):** ChatGPT approved the direction; review corrections F1–F6 (AUTH-5) are implemented and pushed for re-review. **Do not merge it, or start M2b, without authorization.** The V1.2 app is not deployed._
 
 ## Current state
 
@@ -10,7 +10,7 @@ _Last updated: 2026-12-07 by Claude Code. **M1 complete** (`64011cd`). **M2 plan
 | Docs | PR #2 merged as **`d730877`** (AUTH-2). Q1–Q4 are recorded as D21–D24 in `DECISIONS.md`. |
 | **M1** | **Done.** PR #3 merged at reviewed head `57d8e5a` → merge **`64011cd`**. The merge tree is identical to `57d8e5a`. CI passed on the reviewed head. |
 | **M2** | Planning approved and merged (`a51977a`). **M2a implemented, PR open.** M2b not authorized. |
-| Private program (AUTH-4 §7) | Generated and validated **outside the repo**: `Documents\solo-virtus-private\solo-virtus-training\v1.1\` (program file, readable matrix, decision record, validation report, generator). The original matrix is unchanged. |
+| Private program | **Current: `Documents\solo-virtus-private\solo-virtus-training\v1.2\`** (AUTH-5 T1–T6). `v1.1\` and the original matrix are kept unchanged. Validated with the M2a schema and resolver. |
 | Private files | **Outside the repository** at `Documents\solo-virtus-private\` (moved by the owner; verified 2026-12-07). It holds `solo-virtus-specification/`, `solo-virtus-backups/`, `solo-virtus-artwork/`, `solo-virtus-training/`, `OWNER_PROFILE.md`, `V1.2_PROGRAM_APPROVAL.md` and `M2_TRAINING_MATRIX_RECONCILIATION.md`. The repo no longer has a `private/` or `solo-virtus-private/` folder; the defensive `.gitignore` rules stay. |
 | V1.1 phone acceptance | **All 11 tests passed, owner-reported** (D27) |
 | Production artwork | Four concepts approved, kept in the external private directory. **Not integrated** (D28). |
@@ -78,7 +78,18 @@ See the M2a PR description for the full list.
 - **Size:** initial JS 73.0 KB gzip, lazy import chunk 65.9 KB.
 - **Audits:** `npm audit` 0, all registry signatures verified, privacy gate passed.
 
-**Known CI flake (pre-existing, V1 test):** `tests/test_stabilization.py::test_restore_normalizes_types_and_skips_invalid_dates` can fail on a slow runner. Its `wait_for_function` does `JSON.parse(localStorage.getItem(KEY)).days`, which throws when the item is still null, and Playwright fails on that error instead of retrying. It failed once on the first M2a CI run and passed on the rerun; `index.html` and `tests/` are unchanged. A fix (`(JSON.parse(...)||{}).days`) means editing a V1 test, so it needs owner approval.
+**V1 CI flake investigation (AUTH-5 §2):**
+- **Test:** `tests/test_stabilization.py::test_restore_normalizes_types_and_skips_invalid_dates`.
+- **Failure:** `Page.wait_for_function: TypeError: Cannot read properties of null (reading 'days')`.
+- **Root cause (test synchronization, not app behavior):**
+  1. On a fresh profile, `localStorage['soloVirtus1']` doesn't exist until the asynchronous restore saves.
+  2. The predicate `JSON.parse(localStorage.getItem(KEY)).days` throws on `null`.
+  3. Playwright fails on a thrown predicate instead of retrying.
+- **Reproduced deterministically** with the unchanged fixtures and helpers (scratch harness, restore delayed 400 ms): the unchanged predicate fails with the identical error. The proposed predicate passes with all assertions kept. 30/30 local runs of the unchanged test pass (the race only shows on slower CI runners).
+- **Proposed fix** (one line; awaiting approval, not applied):
+  `page.wait_for_function(f"((JSON.parse(localStorage.getItem('{KEY}'))||{{}}).days||{{}})['{MON}']")`.
+
+**Earlier note (superseded by the investigation above):** `tests/test_stabilization.py::test_restore_normalizes_types_and_skips_invalid_dates` can fail on a slow runner. Its `wait_for_function` does `JSON.parse(localStorage.getItem(KEY)).days`, which throws when the item is still null, and Playwright fails on that error instead of retrying. It failed once on the first M2a CI run and passed on the rerun; `index.html` and `tests/` are unchanged. A fix (`(JSON.parse(...)||{}).days`) means editing a V1 test, so it needs owner approval.
 
 ## M1 test results (local, Windows ARM64, Edge)
 

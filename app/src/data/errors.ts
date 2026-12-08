@@ -31,7 +31,20 @@ export class StalePreviewError extends Error {
 }
 
 export class NotFoundError extends Error {
-  override name = 'NotFoundError';
+  override name = 'RecordNotFoundError'; // not 'NotFoundError': Dexie remaps errors with IndexedDB error names
+}
+
+/** A repository, row or preview does not belong to the profile it is used with. */
+export class ProfileMismatchError extends Error {
+  override name = 'ProfileMismatchError';
+  constructor(what: string, profileId: string) {
+    super(`${what} does not belong to local profile ${profileId}. Nothing was changed.`);
+  }
+}
+
+/** A preview that this app did not issue, or whose content no longer matches its validation. */
+export class PreviewIntegrityError extends Error {
+  override name = 'PreviewIntegrityError';
 }
 
 /** Map low-level storage failures to errors the UI can explain; everything else passes through. */

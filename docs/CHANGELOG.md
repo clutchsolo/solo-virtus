@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### V1.2 M2a — review corrections (AUTH-5, PR #5)
+- **F1:** real calendar-date validation at every date boundary (`domain/dates.ts`). It also fixed a schema crash on impossible phase end dates.
+- **F2:** the profile registry is now IndexedDB `sv2-registry` (atomic across tabs), with strict validation, a one-time legacy copy, and unlisted databases reported. A two-tab browser test had reproduced an orphaned database with the localStorage registry.
+- **F3:** deleted programs need explicit restore. Sessions and skill stages are refused for deleted programs.
+- **F4:** frozen, registered previews; re-validation, re-hash and id checks on confirm; cross-profile and forged previews refused.
+- **F5:** the public repository API is allow-listed; `repo.internal` is lint-restricted to `src/data`; parent checks; profile/database match; single-transaction session planning.
+- **F6:** controlled open errors for missing, malformed or unreadable schema metadata, with connections closed.
+- **Investigation:** root cause of the V1 CI flake found (test synchronization). A one-line fix is proposed, not applied.
+- **Private configuration** v1.2 (T1–T6), generated and validated outside the repo.
+
 ### V1.2 M2a — local data layer and program model (branch `feat/v1.2-m2-data-layer`, PR pending review)
 - **Dependencies** (exact pins, verified signatures, 0 vulnerabilities): dexie 4.4.7, zod 4.6.7, uuid 14.0.3, and fake-indexeddb 6.2.8 (dev).
 - **Local database:**

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isLocalDate, nextDay } from '../dates';
 import { LOAD_MODES, UNITS } from '../units';
 
 // `solo-virtus-program` v1 (M2_PROPOSAL §2): the typed contract for a private program file.
@@ -28,7 +29,7 @@ const name = z.string().trim().min(1).max(120);
 const localDate = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD')
-  .refine((d) => !Number.isNaN(Date.parse(`${d}T00:00:00Z`)) && new Date(`${d}T00:00:00Z`).toISOString().startsWith(d), 'Not a real date');
+  .refine(isLocalDate, 'Not a real calendar date');
 const count = z.int().min(0).max(100_000);
 const range = (unit: string) =>
   z.strictObject({ min: count, max: count }).refine((r) => r.min <= r.max, `min ${unit} must not exceed max`);
@@ -234,14 +235,18 @@ export const programSchema = z
     });
 
     // Phases: valid ranges, only the last may be open, no overlaps and no gaps (inclusive local dates).
-    const sorted = [...p.phases].map((ph, i) => ({ ph, i })).sort((a, b) => (a.ph.start < b.ph.start ? -1 : 1));
+    // (Dates that already failed validation are reported above and skipped here, never re-parsed.)
+    const sorted = [...p.phases]
+      .map((ph, i) => ({ ph, i }))
+      .filter(({ ph }) => isLocalDate(ph.start) && (ph.end === null || isLocalDate(ph.end)))
+      .sort((a, b) => (a.ph.start < b.ph.start ? -1 : 1));
     sorted.forEach(({ ph, i }, n) => {
       ref(profiles, ph.profile, ['phases', i, 'profile'], 'equipment profile');
       if (ph.end !== null && ph.end < ph.start) issue(['phases', i, 'end'], `Phase "${ph.key}" ends before it starts`);
       const next = sorted[n + 1];
       if (!next) return;
       if (ph.end === null) return issue(['phases', i, 'end'], `Only the last phase may be open-ended ("${ph.key}")`);
-      const dayAfter = new Date(Date.parse(`${ph.end}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+      const dayAfter = nextDay(ph.end);
       if (next.ph.start <= ph.end) issue(['phases', next.i, 'start'], `Phase "${next.ph.key}" overlaps "${ph.key}"`);
       else if (next.ph.start !== dayAfter) issue(['phases', next.i, 'start'], `Gap between "${ph.key}" and "${next.ph.key}"`);
     });
