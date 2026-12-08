@@ -67,7 +67,7 @@ Each report covers:
 
 Equality is **logical** (records and blobs), never physical IndexedDB bytes.
 
-**Data and migration (A6), M2b:**
+**Data and migration (A6), M2b:** implemented in the M2b PR; results are listed in HANDOFF.
 - Repeated import yields identical results.
 - Conflicting legacy records are quarantined: inactive, never double-counted, no unique-key violation (A17).
 - Original source bytes are preserved exactly (SHA-256 re-check, A18).

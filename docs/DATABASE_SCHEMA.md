@@ -92,6 +92,13 @@ IndexedDB `soloVirtus` v1:
 
 Derived values (PRs, averages, trends, weekly objectives) are **computed from source records**. Any cache can be rebuilt.
 
+### 3a. Implemented local schema (M2b, schema v2)
+- **Entity stores (synced in M3):** `programs`, `exercises`, `program_versions`, `skill_stage_log`, `sessions`, `session_exercises`, `sets`, `activities`, `mobility_completions`, `meal_logs`, `checkins`, `recovery_metrics`, `bodyweights`, `photo_meta`, `profile`, `preferences`.
+- **Local-only stores:** `meta`, `outbox`, `record_revisions`, `photo_blobs` (original bytes as `Uint8Array`), `legacy_sources` (metadata of exact source files), `import_ledger` (V1 imports and restores), `import_conflicts` (quarantine), `restore_snapshots` (metadata), `blob_chunks`.
+- **`blob_chunks`** holds the bytes of sources and safety copies as ordered 16 MB parts. They're reassembled and SHA-256-verified on read; a missing part is an error. Browsers cap a single IndexedDB value (Chromium: about 127 MB), which a 410 MB benchmark source hit when it was stored whole.
+- **Legacy rows** carry `legacy_hash` (the SHA-256 of their imported content).
+- **Entered values** are `{text, value, unit, unit_source?}`. `null` means not recorded.
+
 ## 4. Dexie (local)
 
 - Databases are per local profile: `sv2-p-<profileId>`. The profile registry is the IndexedDB database `sv2-registry` (O-1, refined by AUTH-5 F2: localStorage isn't atomic across tabs). Binding to an account happens only by explicit confirmation (A15, M3).

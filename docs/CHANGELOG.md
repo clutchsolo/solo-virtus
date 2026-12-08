@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### V1.2 M2b — V1 migration, backup and restore (branch `feat/v1.2-m2b-migration-backup`, PR pending review)
+- **Schema v2:** additive stores for workouts, sets, activities, meals, check-ins, metrics, bodyweights, photos, profile, preferences, and the import/restore bookkeeping. Tested upgrade from M2a.
+- **V1 backup import:** no coercion; exact source bytes; resumable; idempotent; conflict quarantine; dependency-aware undo; conservative private aliases.
+- **ZIP backups:** fflate 0.8.3; SHA-256 manifest; original photos; "not encrypted" notice. Restore with A20 safety limits, Merge/Replace, safety copy and non-destructive undo.
+- **V1 plan() and recovery-v1 parity:** 25,200 cases, 0 differences.
+- **Settings → Data screen** completed (lazy-loaded).
+- **Tests:** 207 unit, 56 end-to-end, plus an opt-in large-backup benchmark.
+
 ### V1 test synchronization fix (AUTH-6)
 - `test_restore_normalizes_types_and_skips_invalid_dates`: a null-safe wait predicate (the only authorized change to the V1 suite). Production `index.html` is unchanged.
 

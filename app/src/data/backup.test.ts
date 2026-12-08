@@ -1,0 +1,315 @@
+import 'fake-indexeddb/auto';
+import { describe, expect, it } from 'vitest';
+import { ArchiveRejectedError, buildZip, readZipSafely } from '../domain/backup/archive';
+import { canonicalJson, sha256Hex } from '../domain/canonical';
+import { edgeCaseV1Backup, toBytes, typicalV1Backup } from '../test/v1Fixtures';
+import { syntheticProgram } from '../test/syntheticProgram';
+import { BackupInvalidError, NOT_ENCRYPTED_NOTICE, SnapshotSpaceError, confirmRestore, exportBackup, parseBackup, planUndoRestore, previewRestore, snapshotBytes, undoRestore, type Manifest } from './backup';
+import { ENTITY_TABLES, type BaseRow, type SvDb } from './db';
+import { logicalDump } from './dump';
+import { ImmutableError, PreviewIntegrityError, ProfileMismatchError, StalePreviewError, StorageFullError } from './errors';
+import { confirmLegacyImport, previewLegacyImport, sourceBytes } from './legacyImport';
+import { confirmProgramImport, previewProgramImport } from './programImport';
+import type { Repository } from './repo';
+import { freshProfileDb, seed } from './testSupport';
+
+// M2-18…M2-24 with A20–A24: round trip, completeness, consistency under concurrent writes, tampering,
+// Merge/Replace, stale previews, atomic failure, snapshot space, non-destructive undo, cross-profile.
+
+const SKIP = new Set(['id', 'profile_id', 'owner_id', 'created_at', 'updated_at', 'revision', 'schema_version', 'source', 'source_ref', 'restored_from']);
+/** Live business content per table, keyed by id (provenance and bookkeeping excluded). */
+async function content(db: SvDb) {
+  const out: Record<string, Record<string, string>> = {};
+  for (const t of ENTITY_TABLES) {
+    out[t] = {};
+    for (const r of (await db.table(t).toArray()) as (BaseRow & Record<string, unknown>)[]) {
+      if (r.deleted_at) continue;
+      out[t]![r.id] = canonicalJson(Object.fromEntries(Object.entries(r).filter(([k]) => !SKIP.has(k))));
+    }
+  }
+  return out;
+}
+async function populated() {
+  const kit = await freshProfileDb();
+  const pp = await previewProgramImport(kit.repo, JSON.stringify(syntheticProgram()));
+  if (!pp.ok) throw new Error('program');
+  await confirmProgramImport(kit.repo, pp, { effectiveFrom: '2030-01-01' });
+  const lp = await previewLegacyImport(kit.repo, toBytes(typicalV1Backup({ days: 20, photos: 3, photoBytes: 500 })), 'v1.json');
+  if (!lp.ok) throw new Error('legacy');
+  await confirmLegacyImport(kit.repo, lp);
+  return kit;
+}
+const restore = async (repo: Repository, bytes: Uint8Array, mode: 'merge' | 'replace' = 'merge', opts = {}) =>
+  confirmRestore(repo, await previewRestore(repo, bytes, mode), { typedConfirmation: 'REPLACE', acceptOtherProfile: true, ...opts });
+
+/** Re-zip a valid backup after editing its files; `fixSums` keeps the manifest checksums consistent. */
+async function tamper(bytes: Uint8Array, edit: (files: Map<string, Uint8Array>, manifest: Manifest) => void, fixSums = false): Promise<Uint8Array> {
+  const files = readZipSafely(bytes);
+  const manifest = JSON.parse(new TextDecoder().decode(files.get('manifest.json')!)) as Manifest;
+  files.delete('manifest.json');
+  edit(files, manifest);
+  if (fixSums) {
+    for (const f of manifest.files) {
+      const b = files.get(f.path);
+      if (b) Object.assign(f, { sha256: await sha256Hex(b), bytes: b.length });
+    }
+  }
+  return buildZip([{ path: 'manifest.json', bytes: new TextEncoder().encode(JSON.stringify(manifest)) }, ...[...files].map(([path, b]) => ({ path, bytes: b, store: path.startsWith('photos/') }))]);
+}
+const json = (files: Map<string, Uint8Array>, path: string) => JSON.parse(new TextDecoder().decode(files.get(path)!)) as Record<string, unknown>[];
+const put = (files: Map<string, Uint8Array>, path: string, v: unknown) => files.set(path, new TextEncoder().encode(JSON.stringify(v)));
+
+describe('export (M2-18, M2-22, M2-24, A21)', () => {
+  it('round trip: export → restore into an empty profile reproduces every record and photo exactly', async () => {
+    const src = await populated();
+    const { bytes, manifest } = await exportBackup(src.repo);
+    expect(manifest).toMatchObject({ format: 'solo-virtus-backup', format_version: 1, schema_version: 2, incomplete: false, notice: NOT_ENCRYPTED_NOTICE });
+    expect(manifest.exclusions.map((e) => e.store)).toEqual(['outbox', 'meta', 'restore_snapshots', 'blob_chunks']);
+    expect(new TextDecoder().decode(readZipSafely(bytes).get('README.txt')!)).toContain('NOT encrypted');
+    const dst = await freshProfileDb();
+    await restore(dst.repo, bytes);
+    expect(await content(dst.db)).toEqual(await content(src.db));
+    for (const m of await src.db.photo_meta.toArray()) expect(Array.from((await dst.db.photo_blobs.get(m.id))!.bytes)).toEqual(Array.from((await src.db.photo_blobs.get(m.id))!.bytes));
+    expect(await dst.db.legacy_sources.count()).toBe(1);
+    const srcRow = (await src.db.legacy_sources.toArray())[0]!;
+    expect(await sha256Hex(await sourceBytes(dst.repo, srcRow.id))).toBe(srcRow.sha256);
+    src.db.close();
+    dst.db.close();
+  });
+
+  it('an unreadable photo makes the export explicitly incomplete, with reasons', async () => {
+    const src = await populated();
+    const m = (await src.db.photo_meta.toArray())[0]!;
+    await src.db.photo_blobs.delete(m.id);
+    const { manifest } = await exportBackup(src.repo);
+    expect(manifest.incomplete).toEqual({ reasons: [`photo ${m.id} could not be read from this device`] });
+    src.db.close();
+  });
+
+  it('concurrent writes during export never produce a mixed snapshot', async () => {
+    const { db, repo } = await freshProfileDb();
+    const c0 = await repo.changeCounter();
+    const writes = [...Array(30)].map((_, i) => seed(repo, 'programs', { key: `p${i}`, name: `P${i}` }));
+    const [exp] = await Promise.all([exportBackup(repo), ...writes]);
+    const parsed = await parseBackup(exp.bytes);
+    expect(parsed.rows.programs!.length).toBe(exp.manifest.change_counter - c0); // each write = 1 program + 1 counter step
+    db.close();
+  });
+
+  it('export never writes', async () => {
+    const src = await populated();
+    const before = await logicalDump(src.db);
+    await exportBackup(src.repo);
+    expect(await logicalDump(src.db)).toEqual(before);
+    src.db.close();
+  });
+});
+
+describe('tampered and unsupported backups are rejected before any write (M2-19, A20)', () => {
+  const cases: [string, (f: Map<string, Uint8Array>, m: Manifest) => void, boolean, RegExp][] = [
+    ['a flipped byte in a data file', (f) => f.get('data/sets.json')!.set([f.get('data/sets.json')![5]! ^ 1], 5), false, /checksum/],
+    ['a missing file', (f) => f.delete('data/meal_logs.json'), false, /missing/],
+    ['an unlisted extra file', (f) => f.set('data/extra.json', new TextEncoder().encode('[]')), false, /unexpected file/],
+    ['a manifest count that does not match', (_f, m) => (m.counts.sets = (m.counts.sets ?? 0) + 1), false, /manifest says/],
+    ['an unsupported format version', (_f, m) => ((m as { format_version: number }).format_version = 2), false, /manifest.json is invalid/],
+    ['a newer schema', (_f, m) => (m.schema_version = 99), false, /newer app/],
+    ['an unknown manifest field', (_f, m) => ((m as Record<string, unknown>).trusted = true), false, /manifest.json is invalid/],
+    ['a malformed record (checksums fixed)', (f) => put(f, 'data/sets.json', json(f, 'data/sets.json').map((r, i) => (i === 0 ? { ...r, set_number: 'one' } : r))), true, /set_number/],
+    ['a missing parent record (checksums fixed)', (f, m) => (put(f, 'data/sessions.json', json(f, 'data/sessions.json').slice(1)), (m.counts.sessions = (m.counts.sessions ?? 1) - 1)), true, /refers to a missing sessions/],
+    ['an altered immutable program version (checksums fixed)', (f) => put(f, 'data/program_versions.json', json(f, 'data/program_versions.json').map((v) => ({ ...v, effective_from: '2030-01-02', content: { ...(v.content as object), program: { key: 'demo', name: 'Hacked' } } }))), true, /does not match its content/],
+    ['a photo whose content is not its declared type (checksums fixed)', (_f, m) => (m.photos[0]!.media_type = 'image/jpeg'), true, /not a real image\/jpeg|does not match its record/],
+    ['a duplicated record id (checksums fixed)', (f, m) => { const rows = json(f, 'data/meal_logs.json'); put(f, 'data/meal_logs.json', [...rows, rows[0]]); m.counts.meal_logs = rows.length + 1; }, true, /repeats a record id/],
+    ['an impossible date in a record (checksums fixed)', (f) => put(f, 'data/meal_logs.json', json(f, 'data/meal_logs.json').map((r, i) => (i === 0 ? { ...r, local_date: '2030-02-30' } : r))), true, /local_date/],
+    ['no manifest', (f) => f.set('manifest.json', new Uint8Array()), false, /./],
+  ];
+  for (const [name, edit, fix, msg] of cases) {
+    it(name, async () => {
+      const src = await populated();
+      const { bytes } = await exportBackup(src.repo);
+      const bad = name === 'no manifest' ? buildZip([...readZipSafely(bytes)].filter(([p]) => p !== 'manifest.json').map(([path, b]) => ({ path, bytes: b }))) : await tamper(bytes, edit, fix);
+      const dst = await freshProfileDb();
+      const before = await logicalDump(dst.db);
+      const err = await previewRestore(dst.repo, bad).catch((e: unknown) => e);
+      expect(err instanceof BackupInvalidError || err instanceof ArchiveRejectedError, String(err)).toBe(true);
+      expect((err as Error).message).toMatch(msg);
+      expect(await logicalDump(dst.db)).toEqual(before);
+      src.db.close();
+      dst.db.close();
+    });
+  }
+});
+
+describe('Merge and Replace (O-4, A17, A24)', () => {
+  it('Merge keeps local-only and later records, quarantines differences and never resurrects deletions', async () => {
+    const src = await populated();
+    const { bytes } = await exportBackup(src.repo);
+    const meal = (await src.db.meal_logs.toArray())[0]!;
+    await src.repo.update('meal_logs', meal.id, meal.revision, { name: 'Edited after backup' } as never, 'edit');
+    const local = await seed(src.repo, 'programs', { key: 'local-only', name: 'Local only' });
+    const gone = (await src.db.bodyweights.toArray())[0]!;
+    await src.repo.remove('bodyweights', gone.id, gone.revision, 'deleted after backup');
+    const p = await previewRestore(src.repo, bytes, 'merge');
+    expect(p.crossProfile).toBe(false);
+    expect(p.counts.meal_logs).toMatchObject({ conflict: 1 });
+    expect(p.counts.bodyweights).toMatchObject({ 'skip-deleted': 1 });
+    await confirmRestore(src.repo, p);
+    expect((await src.db.meal_logs.get(meal.id))!.name).toBe('Edited after backup');
+    expect((await src.db.programs.get(local.id))!.deleted_at).toBeNull();
+    expect((await src.db.bodyweights.get(gone.id))!.deleted_at).not.toBeNull();
+    expect((await src.db.import_conflicts.toArray()).filter((c) => c.table === 'meal_logs')).toHaveLength(1);
+    src.db.close();
+  });
+
+  it('Replace needs the typed confirmation and then matches the backup with revisioned writes', async () => {
+    const src = await populated();
+    const { bytes } = await exportBackup(src.repo);
+    const expected = await content(src.db);
+    const meal = (await src.db.meal_logs.toArray())[0]!;
+    await src.repo.update('meal_logs', meal.id, meal.revision, { name: 'Edited after backup' } as never, 'edit');
+    await seed(src.repo, 'programs', { key: 'added-later', name: 'Added later' });
+    const p = await previewRestore(src.repo, bytes, 'replace');
+    await expect(confirmRestore(src.repo, p, { typedConfirmation: 'replace' })).rejects.toBeInstanceOf(ImmutableError);
+    const outbox = await src.db.outbox.count();
+    const r = await confirmRestore(src.repo, p, { typedConfirmation: 'REPLACE' });
+    expect(await content(src.db)).toEqual(expected);
+    expect(await src.db.outbox.count()).toBeGreaterThan(outbox); // every change is a revisioned, syncable write
+    expect((await src.db.record_revisions.where('[table+row_id]').equals(['meal_logs', meal.id]).toArray()).some((h) => (h.row as { name: string }).name === 'Edited after backup')).toBe(true);
+    expect(r.snapshotId).toBeTruthy();
+    src.db.close();
+  });
+
+  it('a backup from another profile needs explicit acceptance; restored rows belong to this profile', async () => {
+    const src = await populated();
+    const { bytes } = await exportBackup(src.repo);
+    const dst = await freshProfileDb();
+    const p = await previewRestore(dst.repo, bytes);
+    expect(p).toMatchObject({ crossProfile: true, backupProfileId: src.repo.profileId });
+    await expect(confirmRestore(dst.repo, p)).rejects.toBeInstanceOf(ProfileMismatchError);
+    await confirmRestore(dst.repo, p, { acceptOtherProfile: true });
+    const row = (await dst.db.meal_logs.toArray())[0]!;
+    expect(row).toMatchObject({ profile_id: dst.repo.profileId, owner_id: null, source: 'restore', restored_from: { profile_id: src.repo.profileId } });
+    src.db.close();
+    dst.db.close();
+  });
+});
+
+describe('restore safety (A21, A22)', () => {
+  it('stale, forged and cross-database previews are refused', async () => {
+    const src = await populated();
+    const { bytes } = await exportBackup(src.repo);
+    const p = await previewRestore(src.repo, bytes);
+    await expect(confirmRestore(src.repo, structuredClone(p))).rejects.toBeInstanceOf(PreviewIntegrityError);
+    const other = await freshProfileDb();
+    await expect(confirmRestore(other.repo, p)).rejects.toBeInstanceOf(ProfileMismatchError);
+    await seed(src.repo, 'programs', { key: 'x', name: 'X' });
+    await expect(confirmRestore(src.repo, p)).rejects.toBeInstanceOf(StalePreviewError);
+    src.db.close();
+    other.db.close();
+  });
+
+  it('a failure or a full disk during apply changes nothing (no partial restore, no snapshot)', async () => {
+    for (const [step, err] of [['restore:insert', new Error('crash')], ['restore:insert', new DOMException('q', 'QuotaExceededError')]] as const) {
+      const src = await populated();
+      const { bytes } = await exportBackup(src.repo);
+      let armed = false;
+      const dst = await freshProfileDb((s) => {
+        if (armed && s === step) throw err;
+      });
+      const before = await logicalDump(dst.db);
+      const p = await previewRestore(dst.repo, bytes);
+      armed = true;
+      const e = await confirmRestore(dst.repo, p, { acceptOtherProfile: true }).catch((x: unknown) => x);
+      if (err instanceof DOMException) expect(e).toBeInstanceOf(StorageFullError);
+      expect(await logicalDump(dst.db)).toEqual(before);
+      src.db.close();
+      dst.db.close();
+    }
+  });
+
+  it('without room for the safety copy the restore is refused unless the owner downloaded it', async () => {
+    const src = await populated();
+    const { bytes } = await exportBackup(src.repo);
+    const tiny = async () => ({ usage: 1000, quota: 1001 });
+    const p = await previewRestore(src.repo, bytes, 'replace');
+    const e = await confirmRestore(src.repo, p, { typedConfirmation: 'REPLACE', estimate: tiny }).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(SnapshotSpaceError);
+    expect((e as SnapshotSpaceError).snapshot.length).toBeGreaterThan(0);
+    const r = await confirmRestore(src.repo, p, { typedConfirmation: 'REPLACE', estimate: tiny, snapshotDownloaded: true });
+    expect(r.snapshotId).toBeNull();
+    await expect(undoRestore(src.repo, r.restoreId)).rejects.toThrow(/safety copy is not on this device/);
+    await undoRestore(src.repo, r.restoreId, { snapshotBytes: (e as SnapshotSpaceError).snapshot }); // with the downloaded copy
+    src.db.close();
+  });
+
+  it('undo restore reverts untouched rows, keeps records changed or created afterwards, and stores a redo copy', async () => {
+    const kit = await populated();
+    const before = await content(kit.db);
+    const other = await populated(); // a different dataset to restore over this one
+    const lp = await previewLegacyImport(other.repo, toBytes(edgeCaseV1Backup()), 'edge.json');
+    if (!lp.ok) throw new Error('x');
+    await confirmLegacyImport(other.repo, lp);
+    const { bytes } = await exportBackup(other.repo);
+    const r = await restore(kit.repo, bytes, 'replace');
+    const after = await content(kit.db);
+    expect(after).not.toEqual(before);
+    // Later work: edit one restored row, add a new one.
+    const touchedIds = new Set(((await kit.db.import_ledger.get(r.restoreId))!.details.touched as { id: string }[]).map((t) => t.id));
+    const meal = (await kit.db.meal_logs.toArray()).find((m) => !m.deleted_at && touchedIds.has(m.id))!;
+    await kit.repo.update('meal_logs', meal.id, meal.revision, { name: 'Changed after restore' } as never, 'edit');
+    const later = await seed(kit.repo, 'programs', { key: 'after-restore', name: 'After restore' });
+    const plan = await planUndoRestore(kit.repo, r.restoreId);
+    expect(plan.keep).toEqual([{ table: 'meal_logs', id: meal.id, reason: 'changed after the restore' }]);
+    expect(plan.createdAfter).toBe(1);
+    const u = await undoRestore(kit.repo, r.restoreId);
+    const now = await content(kit.db);
+    expect((await kit.db.meal_logs.get(meal.id))!.name).toBe('Changed after restore'); // later change kept
+    expect((await kit.db.programs.get(later.id))!.deleted_at).toBeNull(); // later record kept
+    for (const t of ENTITY_TABLES) {
+      for (const [id, v] of Object.entries(before[t]!)) if (!(t === 'meal_logs' && id === meal.id)) expect(now[t]![id], `${t} ${id}`).toBe(v);
+    }
+    const redo = await parseBackup(await snapshotBytes(kit.repo, u.redoSnapshotId));
+    expect(redo.rows.meal_logs!.find((m) => m.id === meal.id)!.name).toBe('Changed after restore');
+    await expect(undoRestore(kit.repo, r.restoreId)).rejects.toThrow(/undone/); // not twice
+    kit.db.close();
+    other.db.close();
+  });
+
+  it('repeated restore/undo cycles stay consistent', async () => {
+    const kit = await populated();
+    const base = await content(kit.db);
+    const other = await freshProfileDb();
+    await seed(other.repo, 'programs', { key: 'other', name: 'Other' });
+    const { bytes } = await exportBackup(other.repo);
+    for (let i = 0; i < 3; i++) {
+      const r = await restore(kit.repo, bytes, 'replace');
+      await undoRestore(kit.repo, r.restoreId);
+      expect(await content(kit.db), `cycle ${i}`).toEqual(base);
+    }
+    kit.db.close();
+    other.db.close();
+  });
+});
+
+describe('safety copies are stored in chunks', () => {
+  it('a multi-chunk pre-restore safety copy still supports a byte-exact undo', async () => {
+    const { setChunkSizeForTests, chunkSize } = await import('./chunks');
+    const original = chunkSize();
+    setChunkSizeForTests(2048);
+    try {
+      const kit = await populated();
+      const before = await content(kit.db);
+      const other = await freshProfileDb();
+      await seed(other.repo, 'programs', { key: 'other', name: 'Other' });
+      const r = await restore(kit.repo, (await exportBackup(other.repo)).bytes, 'replace');
+      const snap = (await kit.db.restore_snapshots.get(r.snapshotId!))!;
+      expect(snap.chunks).toBeGreaterThan(3);
+      expect(await sha256Hex(await snapshotBytes(kit.repo, snap.id))).toBe(snap.sha256);
+      await undoRestore(kit.repo, r.restoreId);
+      expect(await content(kit.db)).toEqual(before);
+      kit.db.close();
+      other.db.close();
+    } finally {
+      setChunkSizeForTests(original);
+    }
+  });
+});

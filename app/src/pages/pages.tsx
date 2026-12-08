@@ -5,7 +5,7 @@ import { DoubleFlowIcon } from '../ui/icons/DoubleFlowIcon';
 import { Card, Eyebrow, PageTitle, Unavailable, type PlannedItem } from '../ui/primitives';
 
 // Loaded on demand: the local database and validation code stay out of the initial bundle.
-const ProgramImport = lazy(() => import('./settings/ProgramImport'));
+const DataSettings = lazy(() => import('./settings/DataSettings'));
 
 // M1 placeholder content. Milestones from docs/ROADMAP.md; features from docs/PAGE_SPECIFICATIONS.md.
 
@@ -79,7 +79,7 @@ const content: Record<Exclude<PageId, 'today'>, PageContent> = {
     intro: 'Account, sync, units, appearance and data.',
     items: [
       { label: 'Account and sync', milestone: 'M3' },
-      { label: 'Backup, restore and V1 import', milestone: 'M2b' },
+
       { label: 'Units, appearance and dashboard', milestone: 'M6' },
     ],
   },
@@ -133,7 +133,7 @@ export function Page({ id }: { id: PageId }) {
     return (
       <PlaceholderPage page={content.settings}>
         <Suspense fallback={<p className="text-sm text-stone">Loading data tools…</p>}>
-          <ProgramImport />
+          <DataSettings />
         </Suspense>
       </PlaceholderPage>
     );

@@ -1,6 +1,6 @@
 # Handoff
 
-_Last updated: 2026-12-07 by Claude Code. **M1 complete** (`64011cd`). **M2 planning merged** (`a51977a`). **M2a (PR #5):** ChatGPT approved the direction; review corrections F1–F6 (AUTH-5) are implemented and pushed for re-review. **Do not merge it, or start M2b, without authorization.** The V1.2 app is not deployed._
+_Last updated: 2026-12-07 by Claude Code. **M1** `64011cd`. **M2 planning** `a51977a`. **M2a merged** (PR #5 → `68f2ffb`, AUTH-6). **M2b implemented**: the PR on `feat/v1.2-m2b-migration-backup` is open for ChatGPT review. **Do not merge it, or start M3, without authorization.** The V1.2 app is not deployed._
 
 ## Current state
 
@@ -9,7 +9,8 @@ _Last updated: 2026-12-07 by Claude Code. **M1 complete** (`64011cd`). **M2 plan
 | Production | **V1.1** at https://clutchsolo.github.io/solo-virtus/ (`index.html`, merge `bca168e`). Unchanged by docs and M1: the live file still matches `bca168e`. |
 | Docs | PR #2 merged as **`d730877`** (AUTH-2). Q1–Q4 are recorded as D21–D24 in `DECISIONS.md`. |
 | **M1** | **Done.** PR #3 merged at reviewed head `57d8e5a` → merge **`64011cd`**. The merge tree is identical to `57d8e5a`. CI passed on the reviewed head. |
-| **M2** | Planning approved and merged (`a51977a`). **M2a implemented, PR open.** M2b not authorized. |
+| **M2a** | **Merged:** PR #5 at reviewed head `b4ab093` → `68f2ffb` (merge tree identical). V1.1 live file unchanged after the Pages build. |
+| **M2b** | **Implemented, PR open (not merged).** V1 import, backup/restore, parity, Data screen. See "M2b" below. |
 | Private program | **Current: `Documents\solo-virtus-private\solo-virtus-training\v1.2\`** (AUTH-5 T1–T6). `v1.1\` and the original matrix are kept unchanged. Validated with the M2a schema and resolver. |
 | Private files | **Outside the repository** at `Documents\solo-virtus-private\` (moved by the owner; verified 2026-12-07). It holds `solo-virtus-specification/`, `solo-virtus-backups/`, `solo-virtus-artwork/`, `solo-virtus-training/`, `OWNER_PROFILE.md`, `V1.2_PROGRAM_APPROVAL.md` and `M2_TRAINING_MATRIX_RECONCILIATION.md`. The repo no longer has a `private/` or `solo-virtus-private/` folder; the defensive `.gitignore` rules stay. |
 | V1.1 phone acceptance | **All 11 tests passed, owner-reported** (D27) |
@@ -55,6 +56,43 @@ No router library: a ~20-line hash router (`src/app/router.ts`).
 - **v1:** Python + Edge → the 38 V1 tests.
 
 There is no deploy job.
+
+## M2b: what exists
+
+- **Schema v2:** additive. Adds the entity stores `session_exercises`, `sets`, `activities`, `mobility_completions`, `meal_logs`, `checkins`, `recovery_metrics`, `bodyweights`, `photo_meta`, `profile`, `preferences`, and the local stores `photo_blobs`, `legacy_sources`, `import_ledger`, `import_conflicts`, `restore_snapshots`, `blob_chunks`.
+  - Tested by upgrading a populated M2a database.
+  - Large sources and safety copies are stored in 16 MB parts: the benchmark found Chromium's ~127 MB per-value IndexedDB limit with a 410 MB V1 file.
+- **V1 import** (`data/legacyImport.ts`, `domain/legacy/`):
+  1. Strict parse with no coercion (missing ≠ 0), and item-level rejects with reasons.
+  2. Dry-run preview; confirmation stores the **exact source bytes** (SHA-256 re-check) and a ledger.
+  3. Chunked transactions with resume.
+  - Repeated imports are idempotent (`legacy_hash`); conflicts are quarantined (A17); tombstones are never resurrected.
+  - Undo is dependency-aware (A19).
+  - Records missing from a newer source are reported, not deleted.
+  - Private alias file optional (Pull-ups and Dips "related" only; Leg curl needs verified gym + template).
+- **Backup/restore** (`data/backup.ts`, `domain/backup/archive.ts`):
+  - **Export:** ZIP with manifest, SHA-256, original photo bytes, exact V1 sources, README "not encrypted", incomplete flag, documented exclusions. One read transaction.
+  - **Safety:** streamed safe reading (size, entries, total, ratio, paths, duplicates, truncation), then manifest, checksum, image, record and reference validation before any write.
+  - **Restore:** Merge (default) / Replace (typed "REPLACE"); cross-profile acceptance; pre-restore safety copy or refusal; one transaction.
+  - **Undo:** keeps later changes and records, and stores a redo copy.
+- **Parity:** an exact TS port of V1 `plan()` and recovery-v1 equals production `index.html` on **25,200** synthetic cases. Five deliberate mutations were detected.
+- **Settings → Data** (lazy chunk): program import, V1 import (preview, progress, resume, undo, quarantine count), backup export, restore (modes, review, typed confirmation, safety copy, undo, redo copy download), storage status.
+- **Private (outside repo):** `solo-virtus-training/v1.2/legacy-aliases.v1.json` (48 aliases, 47 V1 names), validated against the v1.2 program. Program v1.2 is unchanged and still validates.
+
+## M2b test results (local, Windows ARM64, Edge)
+- **Unit:** 207 passed (+1 opt-in private check).
+- **End-to-end:** 56 passed (M1 shell 44, data 6, parity 2, M2b 4); 13 screenshot captures and the benchmark skipped by default.
+- **Unchanged:** lint/types clean; V1 38/38.
+- **Large-backup benchmark** (opt-in, `e2e/bench.spec.ts`). Environment: this Windows 11 ARM64 laptop (Snapdragon X, 15.6 GB RAM), Edge 158, synthetic data. **Not a phone measurement.** The JS heap is Chromium `performance.memory`, sampled every 200 ms (approximate).
+
+  | Synthetic V1 backup | V1 file | Preview | Import | Export | Archive | Restore (preview + apply) | Peak JS heap |
+  |---|---|---|---|---|---|---|---|
+  | 730 days + 20 photos × 0.5 MB | 13.5 MB | 2.2 s | 9.2 s | 1.1 s | 24.7 MB | 2.1 s + 9.4 s | ~120 MB |
+  | 730 days + 200 photos × 1.5 MB (300 MB photo target) | 391 MB | 5.2 s | 13.9 s | 8.5 s | 686 MB | 4.4 s + 15.2 s | **~2.6 GB** |
+
+  - The first 300 MB run **failed**: Chromium refuses single IndexedDB values above ~127 MB. That led to the chunked storage, after which the run passed.
+  - The archive (686 MB) holds both the photos and the exact 391 MB V1 source.
+  - A ~2.6 GB heap is very likely beyond what a phone browser allows, so backups this large are **not expected to work on a phone**. Streaming export and restore (instead of whole-file buffers) would be needed. This is recorded as technical debt.
 
 ## M2a: what exists (`app/src/domain`, `app/src/data`)
 
@@ -142,9 +180,10 @@ Screenshots (synthetic clock, empty state): `docs/screenshots/m1/`, including th
 - **After the Pages build of `64011cd`:** the live `index.html` md5 `02a7ba4a…` equals `bca168e`, so V1.1 is unchanged.
 
 ## Next steps
-1. ChatGPT reviews the M2a PR. The owner may share the private decision record and validation report directly, not via GitHub.
-2. The owner confirms Claude Code's six interpretations and the 19 pending fields in the private decision record.
-3. M2b only after explicit authorization.
+1. ChatGPT reviews the M2b PR.
+2. The owner authorizes the merge.
+3. M3 (auth, Supabase, sync) only after separate authorization.
+4. Importing the owner's real V1 backup needs separate explicit authorization (not done).
 2. **Before M2:**
    - ChatGPT reviews the private exercise-role mapping and phase-prescription matrix (A14). I prepare it privately once asked.
    - M2 authorization, covering:

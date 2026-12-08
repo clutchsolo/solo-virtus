@@ -1,15 +1,12 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { openProfileDb, type SvDb } from '../../data/db';
 import { ImmutableError, PreviewIntegrityError, ProfileMismatchError, StalePreviewError, StorageFullError } from '../../data/errors';
 import { confirmProgramImport, previewProgramImport, type ValidPreview } from '../../data/programImport';
-import { REGISTRY_DB, ensureDefaultProfile, listProfiles, unlistedProfileDatabases, type ProfileEntry } from '../../data/profiles';
-import { Repository } from '../../data/repo';
 import { Card, Eyebrow } from '../../ui/primitives';
+import { OPEN_ERRORS, getRepo, onClosedByOtherTab } from './dataAccess';
 
 // Settings → Data → Program import (O-2, M2a). Loaded lazily, so the database and validation code are
 // not part of the initial bundle. Preview first; nothing is written until the owner confirms.
 
-type Ready = { profile: ProfileEntry; db: SvDb; repo: Repository };
 type Phase =
   | { kind: 'idle' }
   | { kind: 'busy'; message: string }
@@ -26,38 +23,8 @@ const STATUS_TEXT: Record<string, string> = {
   'identical-deleted': 'Identical to a version that was deleted. Nothing will change.',
 };
 
-const OPEN_ERRORS: Record<string, string> = {
-  'update-required': 'This data was saved by a newer version of SOLO Virtus. Reload the page to update. Nothing was changed.',
-  blocked: 'Another SOLO Virtus tab is using an older version of the data. Close other tabs, then reload.',
-  closed: 'SOLO Virtus was updated in another tab. Reload this page to continue.',
-};
-
 function localToday(now = new Date()): string {
   return new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
-}
-
-/** Plain-language storage status for this device (never throws). */
-async function describeStorage(): Promise<string> {
-  try {
-    // Read-only: merely visiting Settings must not create the registry database.
-    const exists = (await indexedDB.databases?.())?.some((d) => d.name === REGISTRY_DB) ?? false;
-    const has = exists && (await listProfiles()).length > 0;
-    const unlisted = exists ? (await unlistedProfileDatabases()).length : 0;
-    const persisted = (await navigator.storage?.persisted?.()) ?? false;
-    const est = await navigator.storage?.estimate?.();
-    const used = est?.usage !== undefined ? `${(est.usage / 1024 / 1024).toFixed(1)} MB used` : 'usage unknown';
-    const extra = unlisted ? ` · ${unlisted} local database(s) not in the profile list (kept, not deleted)` : '';
-    return `${has ? 'Local data exists on this device' : 'No local data yet'} · ${used} · ${persisted ? 'protected from automatic clearing' : 'the browser may clear it under storage pressure'}${extra}`;
-  } catch (e) {
-    return (e as Error).message;
-  }
-}
-
-async function openDefault(onClosed: () => void): Promise<Ready> {
-  const profile = await ensureDefaultProfile();
-  const r = await openProfileDb(profile.dbName, { onClosedByOtherTab: onClosed });
-  if (r.status === 'ready') return { profile, db: r.db, repo: new Repository(r.db, profile.profileId) };
-  throw new Error(r.status === 'error' ? `Could not open local data: ${String((r.error as Error)?.message ?? r.error)}` : OPEN_ERRORS[r.status]);
 }
 
 export default function ProgramImport() {
@@ -66,30 +33,10 @@ export default function ProgramImport() {
   const [effectiveFrom, setEffectiveFrom] = useState(localToday);
   const [restoreDeleted, setRestoreDeleted] = useState(false);
   const [restoreProgram, setRestoreProgram] = useState(false);
-  const [storage, setStorage] = useState<string>('Checking…');
-  const ready = useRef<Ready | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
-  const onClosed = () => {
-    ready.current = null;
-    setPhase({ kind: 'error', message: OPEN_ERRORS.closed! });
-  };
-
-  const refreshStorage = () => void describeStorage().then(setStorage);
-
-  useEffect(() => {
-    let live = true;
-    void describeStorage().then((text) => live && setStorage(text));
-    return () => {
-      live = false;
-      ready.current?.db.close();
-    };
-  }, []);
-
-  async function repo(): Promise<Repository> {
-    ready.current ??= await openDefault(onClosed);
-    return ready.current.repo;
-  }
+  useEffect(() => onClosedByOtherTab(() => setPhase({ kind: 'error', message: OPEN_ERRORS.closed! })), []);
+  const repo = getRepo;
 
   async function onFile(file: File | undefined) {
     if (!file) return;
@@ -99,7 +46,6 @@ export default function ProgramImport() {
     try {
       const preview = await previewProgramImport(await repo(), await file.text());
       setPhase(preview.ok ? { kind: 'preview', preview, fileName: file.name } : { kind: 'invalid', issues: preview.issues, fileName: file.name });
-      refreshStorage();
     } catch (e) {
       setPhase({ kind: 'error', message: (e as Error).message });
     }
@@ -120,7 +66,6 @@ export default function ProgramImport() {
       setPhase({ kind: 'error', message });
     }
     if (fileInput.current) fileInput.current.value = '';
-    refreshStorage();
   }
 
   const reset = () => {
@@ -275,9 +220,6 @@ export default function ProgramImport() {
         )}
       </div>
 
-      <p className="mt-4 border-t border-line pt-3 text-xs text-stone" data-testid="storage-status">
-        Storage: {storage}
-      </p>
     </Card>
   );
 }

@@ -1,10 +1,12 @@
 # SOLO Virtus V2 app (V1.2 Connected Foundation)
 
-**Status: M2a (local data layer and program model), PR under review.** It builds on the M1 shell and adds:
-- a local IndexedDB database per profile;
-- the typed program model and program-file import (Settings → Data).
+**Status: M2b (V1 migration, backup and restore), PR under review.** It builds on M1 and M2a and adds:
+- V1 backup import (preview, resumable, conflict quarantine, undo);
+- ZIP backup and restore (Merge / Replace, safety copy, undo);
+- V1 plan parity tests;
+- the Settings → Data screen.
 
-Still no accounts, sync, V1 import, backups or offline support. Not deployed anywhere. Production is still V1.1 (`../index.html`).
+Still no accounts, sync or offline support. Not deployed anywhere. Production is still V1.1 (`../index.html`).
 
 ## Requirements
 Node.js LTS (≥ 22.12; developed on 26.x ARM64). Microsoft Edge (used by the end-to-end tests).
@@ -30,13 +32,22 @@ Review screenshots: `SCREENSHOT_DIR=../docs/screenshots/m1 npx playwright test s
 SV_PROGRAM_FILE=<path>/solo-virtus-program.v1.json SV_PROGRAM_REPORT=<path>/report.json npx vitest run privateProgram
 ```
 
-## Code layout (M2a)
+**Large-backup benchmark** (opt-in; measures this computer's Edge, not a phone):
+
+```
+SV_LARGE_BENCH=1 [SV_BENCH_PHOTOS=200 SV_BENCH_PHOTO_KB=1500 SV_BENCH_DAYS=730] npx playwright test bench
+```
+
+## Code layout (M2a + M2b)
 
 | Folder | What it holds |
 |---|---|
 | `src/domain/` | Pure functions: units and loads (`units.ts`), canonical JSON and SHA-256, program schema (`program/schema.ts`), resolver and snapshots (`program/resolve.ts`) |
 | `src/data/` | Dexie database and open states (`db.ts`), profile registry (IndexedDB `sv2-registry`), the repository (the only write path; low-level steps on `repo.internal`, lint-restricted to `src/data`), program import, sessions |
-| `src/pages/settings/ProgramImport.tsx` | The lazy-loaded import screen |
+| `src/domain/legacy/` | V1 parser (no coercion), alias rules, V1 → V2 mapping, exact V1 `plan()` port for parity |
+| `src/domain/backup/` | ZIP writing and the safe, streamed reader (A20 limits) |
+| `src/data/legacyImport.ts`, `src/data/backup.ts` | V1 import (ledger, resume, quarantine, undo); backup export, restore, undo |
+| `src/pages/settings/` | The lazy-loaded Data screen: program import, V1 import, backup and restore |
 | `src/test/` | Synthetic fixtures (tests only; never bundled) |
 
 ## Rules
