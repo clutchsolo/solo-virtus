@@ -1,8 +1,11 @@
-import { useState } from 'react';
+import { Suspense, lazy, useState, type ReactNode } from 'react';
 import type { PageId } from '../app/routes';
 import { dateEyebrow, greeting } from '../domain/greeting';
 import { DoubleFlowIcon } from '../ui/icons/DoubleFlowIcon';
 import { Card, Eyebrow, PageTitle, Unavailable, type PlannedItem } from '../ui/primitives';
+
+// Loaded on demand: the local database and validation code stay out of the initial bundle.
+const ProgramImport = lazy(() => import('./settings/ProgramImport'));
 
 // M1 placeholder content. Milestones from docs/ROADMAP.md; features from docs/PAGE_SPECIFICATIONS.md.
 
@@ -76,7 +79,7 @@ const content: Record<Exclude<PageId, 'today'>, PageContent> = {
     intro: 'Account, sync, units, appearance and data.',
     items: [
       { label: 'Account and sync', milestone: 'M3' },
-      { label: 'Backup and restore', milestone: 'M2' },
+      { label: 'Backup, restore and V1 import', milestone: 'M2b' },
       { label: 'Units, appearance and dashboard', milestone: 'M6' },
     ],
   },
@@ -110,7 +113,7 @@ function TodayPage() {
   );
 }
 
-function PlaceholderPage({ page }: { page: PageContent }) {
+function PlaceholderPage({ page, children }: { page: PageContent; children?: ReactNode }) {
   return (
     <div className="space-y-6">
       <header className="space-y-2">
@@ -118,11 +121,22 @@ function PlaceholderPage({ page }: { page: PageContent }) {
         <PageTitle>{page.title}</PageTitle>
         <p className="text-stone">{page.intro}</p>
       </header>
+      {children}
       <Unavailable title="Planned for this page" items={page.items} />
     </div>
   );
 }
 
 export function Page({ id }: { id: PageId }) {
-  return id === 'today' ? <TodayPage /> : <PlaceholderPage page={content[id]} />;
+  if (id === 'today') return <TodayPage />;
+  if (id === 'settings') {
+    return (
+      <PlaceholderPage page={content.settings}>
+        <Suspense fallback={<p className="text-sm text-stone">Loading data tools…</p>}>
+          <ProgramImport />
+        </Suspense>
+      </PlaceholderPage>
+    );
+  }
+  return <PlaceholderPage page={content[id]} />;
 }
