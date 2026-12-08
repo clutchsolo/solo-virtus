@@ -75,6 +75,20 @@ M1 received **conditional approval**, pending the accessibility correction below
 | D27 | **V1.1 physical-device acceptance:** the owner reports that all **11** V1.1 phone acceptance tests passed. This is recorded as **owner-reported** (not independently verified). | ACCEPTANCE_CRITERIA, ROADMAP |
 | D28 | **Production artwork:** all four artwork concepts are approved and packaged separately, held locally outside version control (`solo-virtus-artwork/`, git-ignored). They are **not integrated in M1**; integration needs its own authorization and records each asset's provenance and usage rights (D20, A9). | DESIGN_SYSTEM |
 
+## AUTH-3: M1 final approval and M2 planning (owner + ChatGPT, 2026-12-07)
+
+- **M1 approved and merged** at reviewed revision `57d8e5a` (merge `64011cd`), after preflight checks. No V1.2 deployment.
+- The **private training matrix** (A14) has been owner-approved. The owner's approvals:
+  - individual reduced-phase prescriptions;
+  - full-program compounds generally at 2 RIR, and accessories at 1–2 RIR;
+  - power exercises governed by movement quality;
+  - optional home dumbbell additions, based on recovery and time;
+  - integrated muscle-up skill development;
+  - five editable mobility routines;
+  - flexible hybrid endurance conditioning.
+- The matrix stays private. Its JSON is a structured reference, not a production schema. Discrepancies are reported, never silently changed: R1–R13 in the private reconciliation and `M2_PROPOSAL.md` §2.5.
+- **M2 planning is authorized. M2 implementation is not.** Proposal decisions O-1…O-10 are pending.
+
 ## Open clarifications
 
 | ID | Question | Status |

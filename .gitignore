@@ -35,3 +35,5 @@ solo-virtus-*.zip
 solo-virtus-artwork/
 # Private training matrix package (personalized program): never commit
 solo-virtus-training/
+# Private package folder (specification, backups, artwork, training matrix): never commit
+solo-virtus-private/

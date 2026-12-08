@@ -1,6 +1,6 @@
 # Handoff
 
-_Last updated: 2026-12-07 by Claude Code. M1 (foundation shell) implemented. ChatGPT gave **conditional approval** (REV-M1). The required large-text navigation correction is pushed to PR #3, which is **not merged**. M2 not started._
+_Last updated: 2026-12-07 by Claude Code. **M1 complete:** PR #3 merged as `64011cd` (AUTH-3). The V1.2 app is **not deployed**. **M2: planning only**: the proposal (`M2_PROPOSAL.md`) is in a docs PR for ChatGPT review. **M2 implementation is not authorized.**_
 
 ## Current state
 
@@ -8,9 +8,12 @@ _Last updated: 2026-12-07 by Claude Code. M1 (foundation shell) implemented. Cha
 |---|---|
 | Production | **V1.1** at https://clutchsolo.github.io/solo-virtus/ (`index.html`, merge `bca168e`). Unchanged by docs and M1: the live file still matches `bca168e`. |
 | Docs | PR #2 merged as **`d730877`** (AUTH-2). Q1–Q4 are recorded as D21–D24 in `DECISIONS.md`. |
-| **M1** | Branch `feat/v1.2-m1-foundation`, PR #3. The review correction (D25) is pushed and awaits final acceptance review and owner approval. **Do not merge, deploy or start M2 without authorization.** |
+| **M1** | **Done.** PR #3 merged at reviewed head `57d8e5a` → merge **`64011cd`**. The merge tree is identical to `57d8e5a`. CI passed on the reviewed head. |
+| **M2** | **Planning authorized, implementation not.** `docs/M2_PROPOSAL.md` (public, synthetic examples). The private matrix reconciliation is in `private/M2_TRAINING_MATRIX_RECONCILIATION.md` (git-ignored). Awaiting ChatGPT review, decisions O-1…O-10 and R1–R11, and M2 authorization. |
+| Private training matrix | Owner-approved package in `solo-virtus-private/solo-virtus-training/` (**inside** the repo folder, git-ignored; the authorization expected `Documents\SOLO-Virtus-Private\`, which doesn't exist) |
 | V1.1 phone acceptance | **All 11 tests passed, owner-reported** (D27) |
-| Production artwork | Four concepts approved, packaged locally in git-ignored `solo-virtus-artwork/`. **Not integrated** (D28). |
+| Production artwork | Four concepts approved, packaged locally in git-ignored `solo-virtus-private/solo-virtus-artwork/`. **Not integrated** (D28). |
+| GitHub Pages side effect | Pages serves `main`'s whole tree, so `/solo-virtus/app/` returns the **unbuilt** `app/index.html` (blank page, no working app, no private data). Source was already public on GitHub. Decision O-9 in `M2_PROPOSAL.md`. |
 | Supabase / Garmin | Not configured / no credentials |
 
 ## M1: what exists (`app/`)
@@ -93,10 +96,19 @@ Screenshots (synthetic clock, empty state): `docs/screenshots/m1/`, including th
 
 ## Owner actions
 1. ~~V1.1 phone acceptance~~: done, all 11 tests passed (owner-reported). Keep exporting backups regularly.
-2. **Recommended:** move `solo-virtus-specification/`, `solo-virtus-backups/`, `solo-virtus-artwork/` and `solo-virtus-training/` out of the repo folder, e.g. to `Documents\SOLO-Virtus\`. They are git-ignored, but anything inside the repo folder can still be exposed by a local web server (the V1 test server and `python -m http.server` serve the repo root) or by a future deploy step that copies the folder. `private/` is likewise served by those local servers; keep the Python server on 127.0.0.1.
+2. **Recommended:** move `solo-virtus-private\` (which now holds the specification, backups, artwork and training folders) out of the repo folder, e.g. to `Documents\SOLO-Virtus\`. They are git-ignored, but anything inside the repo folder can still be exposed by a local web server (the V1 test server and `python -m http.server` serve the repo root) or by a future deploy step that copies the folder. `private/` is likewise served by those local servers; keep the Python server on 127.0.0.1.
+
+## M1 merge verification (2026-12-07)
+- **PR #3 before merge:** head `57d8e5a` (the reviewed revision), mergeable/CLEAN, both CI jobs passed.
+- **Diff check:** no private data, credentials or personalized configuration.
+- **Merged with `--match-head-commit`** → `64011cd`, parents `d730877` + `57d8e5a`.
+- `git diff 57d8e5a 64011cd` is empty. `index.html` and `tests/` are identical to `bca168e`.
+- **After the Pages build of `64011cd`:** the live `index.html` md5 `02a7ba4a…` equals `bca168e`, so V1.1 is unchanged.
 
 ## Next steps
-1. ChatGPT runs the final acceptance review of the corrected PR #3 (D25, `M1_ACCESSIBILITY_REVIEW.md`, new screenshots). The owner authorizes the merge. **No merge, deploy or M2 before that.**
+1. ChatGPT reviews `docs/M2_PROPOSAL.md` (docs PR) and the private reconciliation, which the owner shares privately.
+2. ChatGPT and the owner resolve R1–R11 and the alias table (private), and decide O-1…O-10.
+3. M2 implementation only after explicit authorization: branch `feat/v1.2-m2-data-layer`, PRs M2a and M2b.
 2. **Before M2:**
    - ChatGPT reviews the private exercise-role mapping and phase-prescription matrix (A14). I prepare it privately once asked.
    - M2 authorization, covering:

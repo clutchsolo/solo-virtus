@@ -27,8 +27,8 @@ V1.1 remains production until V2 parity, migration, security and owner acceptanc
 | # | Milestone | Scope | Exit criteria |
 |---|---|---|---|
 | M0 | Prerequisites and stabilization | ✅ V1.1 released; docs merged (PR #2, `d730877`); Node LTS 26.14.0 ARM64 installed; Docker/WSL2 assessed (D12); M1 authorized (AUTH-2) | Done |
-| M1 | Foundation shell and design system | `app/` scaffold, tokens, fonts, icons incl. Double Flow, eight-page responsive shell, navigation (D2, D22), PR CI (D23) | **Implemented; PR open for review.** `M1_PROPOSAL.md` acceptance criteria |
-| M2 | Data layer and migration | Dexie schema, repositories and outbox, units, program model (roles, phase prescriptions, versions, snapshots), private program import, V1 importer with ledger, ZIP backup/restore, recovery-v1 and plan parity | A6 tests; V1 plan parity on a synthetic grid. **Prerequisite:** private role mapping and phase-prescription matrix reviewed (A14) |
+| M1 | Foundation shell and design system | `app/` scaffold, tokens, fonts, icons incl. Double Flow, eight-page responsive shell, navigation (D2, D22), PR CI (D23) | **Done**: PR #3 merged `64011cd` (AUTH-3). Not deployed. |
+| M2 | Data layer and migration | Dexie schema, repositories and outbox, units, program model (roles, phase prescriptions, versions, snapshots), private program import, V1 importer with ledger, ZIP backup/restore, recovery-v1 and plan parity | A6 tests; V1 plan parity on a synthetic grid. **Prerequisite:** private role mapping and phase-prescription matrix reviewed (A14). The matrix was received and reconciled privately (R1–R13). **Proposal: `M2_PROPOSAL.md`**, planning only. |
 | M3 | Authentication, RLS and synchronization | Supabase local (or free dev project), SQL, RLS, RPCs, change feed, conflicts, sign-out security | A3/A4/A8 tests. Then, with owner approval only, configure the existing `solo-virtus` project (D13) |
 | M4 | Train and Today | TR1–TR3, T1–T3 | §3 rows T*, TR* |
 | M5 | Fuel and Recover | F1 basics, hydration, R1–R3 basics, recovery-v1 explanations | §3 rows F1, R* (Q1 resolved) |

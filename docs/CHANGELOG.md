@@ -2,7 +2,20 @@
 
 ## Unreleased
 
-### V1.2 M1 — foundation shell (branch `feat/v1.2-m1-foundation`, PR pending review)
+### Docs — M2 planning (AUTH-3; implementation not authorized)
+- **M1 merged:** PR #3 at reviewed `57d8e5a` → `64011cd`. V1.1 production verified unchanged.
+- Added `M2_PROPOSAL.md`, covering:
+  - the local data architecture (Dexie, profile-scoped database, stable ids, canonical units, atomic repository writes, revisions and provenance, outbox for M3);
+  - the typed private program-file contract and matrix → model mapping;
+  - the non-destructive V1 importer with ledger, resume and undo;
+  - the ZIP backup format with SHA-256 manifest and transactional restore;
+  - the dependency evaluation;
+  - 30 measurable acceptance criteria;
+  - the M2a/M2b split and decisions O-1…O-10.
+- Private training-matrix reconciliation written to the git-ignored `private/` folder. Public docs cite only R1–R13.
+- `.gitignore`: the `solo-virtus-private/` folder.
+
+### V1.2 M1 — foundation shell (PR #3, merged `64011cd`)
 - New isolated `app/`: Vite + React + strict TypeScript + Tailwind, pinned dependencies and lockfile.
 - Approved Roman design tokens and typography, with self-hosted OFL fonts and licence files.
 - Shared primitives and the standardized Double Flow icon.
