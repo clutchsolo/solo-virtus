@@ -154,11 +154,19 @@ Derived values (PRs, averages, trends, weekly objectives) are **computed from so
 Safety limits (A20), consistent export (A21) and non-destructive undo (A22): `ARCHITECTURE.md` §8. `profile_id` in the manifest is provenance only (A24).
 
 ```
-manifest.json   { format: "solo-virtus-backup", format_version, schema_version, app_version, exported_at, profile_id, change_counter,
-                  counts: {table: n}, files: [{path, sha256, bytes}], photos: [{id, sync_mode, path}],
-                  incomplete: false | {reasons: [...]} }
-data/<table>.json
-photos/<id>.jpg
+manifest.json   { format: "solo-virtus-backup", format_version: 1, schema_version, app_version, exported_at, profile_id, change_counter,
+                  counts: {table: n}, files: [{path, sha256, bytes}],
+                  photos: [{id, sha256, media_type, path}], sources: [{id, sha256, path}],
+                  incomplete: false | {reasons: [...]}, omitted: [{kind: "photo"|"source", id, reason}],
+                  exclusions: [{store, reason}], notice }
+data/<table>.json      every entity table + record_revisions, import_ledger, import_conflicts, legacy_sources (all required)
+photos/<id>.<ext>      original bytes, stored uncompressed
+sources/<id>.bin       exact V1 source files
+README.txt             "not encrypted" notice (and the incomplete reasons, if any)
 ```
+
+- **Validation (review F8):** strict table-specific schemas in `app/src/data/backupSchemas.ts`. Unknown fields, invalid ids, dates, timestamps, enums or non-finite numbers are rejected. Deterministic ids must match their keys or content. Program content must pass the approved program schema. Counts, unique keys, references, photo and source metadata vs bytes, and bookkeeping integrity are checked. Nothing is normalized.
+- **Incomplete backups (F12):** `incomplete` is set if and only if `omitted` lists something. A live photo or source record without its file is accepted only if it's listed in `omitted`.
+- **Size (F11):** a backup is at most **100 MB** (`SUPPORTED.maxBackupBytes`). Export refuses to build anything larger, so every exported backup can be restored.
 
 V2 also imports V1 JSON (§1 format). V1.1 can't read the ZIP format; that is why "Export for V1" exists (`ARCHITECTURE.md` §10).

@@ -2,7 +2,7 @@
 
 _Status: **APPROVED (AUTH-4, 2026-12-07).**_
 - **M2a** (data layer and program model) is **authorized**.
-- **M2b** (V1 migration, backup/restore, parity, full Data screen) is **planned but not authorized**.
+- **M2b** (V1 migration, backup/restore, parity, full Data screen) was authorized by AUTH-6, and its review corrections F7–F12 by AUTH-8 (`DECISIONS.md`).
 
 _This revision applies AUTH-4: decisions O-1…O-10 approved with safeguards, amendments **A15–A24**, and the training reconciliation outcomes R1–R13. It builds on `ARCHITECTURE.md` and `DATABASE_SCHEMA.md`, which were updated in the same change._
 
@@ -284,12 +284,14 @@ The project namespace UUID is a published constant.
 - **Consistent export (A21):** all tables are read in **one read-only transaction**, so other tabs' writes can't produce a mixed state. Photo blobs are read in the same transaction. Hashing and zipping happen afterwards.
 - **Archive safety (A20)** — configurable limits, each with a clear error, checked **before any write**:
 
-  | Check | Default |
-  |---|---|
-  | Archive size | ≤ 1 GB |
-  | Total decompressed size | ≤ 2 GB |
-  | Entries | ≤ 20,000 |
-  | Per-entry compression ratio | ≤ 100:1 |
+  | Check | Format ceiling | Supported (AUTH-8, F11) |
+  |---|---|---|
+  | Archive size | ≤ 1 GB | **≤ 100 MB** (export and restore) |
+  | Total decompressed size | ≤ 2 GB | ≤ 200 MB |
+  | Entries | ≤ 20,000 | ≤ 20,000 |
+  | Per-entry compression ratio | ≤ 100:1 | ≤ 100:1 |
+
+  The format ceiling is only the reader's backstop; the supported limits are what the app enforces (`ARCHITECTURE.md` §8).
 
   Also rejected:
   - duplicate paths;
@@ -297,7 +299,7 @@ The project namespace UUID is a published constant.
   - malformed manifest, unsupported format or schema version;
   - missing or unexpected entries;
   - SHA-256 or size mismatch;
-  - image bytes whose magic number doesn't match the declared media type (JPEG/PNG/WebP only);
+  - image bytes whose magic number doesn't match the declared media type (a signature check, not decoding);
   - invalid rows or references.
 
   **SHA-256 checks integrity against the manifest only. It doesn't prove authenticity, prevent deliberate modification, or encrypt.**
