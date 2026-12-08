@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### V1 test synchronization fix (AUTH-6)
+- `test_restore_normalizes_types_and_skips_invalid_dates`: a null-safe wait predicate (the only authorized change to the V1 suite). Production `index.html` is unchanged.
+
 ### V1.2 M2a — review corrections (AUTH-5, PR #5)
 - **F1:** real calendar-date validation at every date boundary (`domain/dates.ts`). It also fixed a schema crash on impossible phase end dates.
 - **F2:** the profile registry is now IndexedDB `sv2-registry` (atomic across tabs), with strict validation, a one-time legacy copy, and unlisted databases reported. A two-tab browser test had reproduced an orphaned database with the localStorage registry.

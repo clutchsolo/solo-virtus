@@ -176,6 +176,19 @@ M1 received **conditional approval**, pending the accessibility correction below
 | F5 | Generic repository writes could bypass invariants | Public API limited to `get`, `list`, `update` (allow-listed fields) and `remove` (allowed tables). Low-level steps live on `repo.internal`, ESLint-restricted to `src/data`. Keys, relationships, immutable versions, snapshots, append-only history and provenance are protected. Parent references are checked in the transaction. A repository must match its profile database. Session planning and skill-stage recording run in one transaction. |
 | F6 | Schema metadata read was outside error handling | Missing, malformed or unreadable metadata → a controlled `error` result. Every failure path closes the connection. Never reset or overwrite. |
 
+## AUTH-6: M2a final approval and M2b authorization (owner + ChatGPT, 2026-12-07)
+
+- **F1–F6** are accepted as resolved; ChatGPT re-reviewed the PR #5 head `de2b08f`.
+- **V1 test fix authorized:**
+  - **Scope:** a one-line synchronization correction in `tests/test_stabilization.py::test_restore_normalizes_types_and_skips_invalid_dates`. The wait predicate becomes null-safe: `((JSON.parse(localStorage.getItem(KEY))||{}).days||{})[MON]`.
+  - **Root cause:** on a fresh profile the V1 key doesn't exist until the asynchronous restore saves; the old predicate threw on `null` and Playwright failed instead of retrying.
+  - **What stays the same:** all assertions are unchanged; there are no sleeps or retries; `index.html` is unchanged.
+  - **Rule:** this is the only authorized change to the protected V1 suite.
+- **Merge of PR #5** is authorized after the final gates.
+- **Private training configuration v1.2** is accepted. The 18 pending fields are intentionally deferred and must not be invented.
+- **M2b implementation** is authorized on `feat/v1.2-m2b-migration-backup`, under M2_PROPOSAL, AUTH-4 and A15–A24.
+- **Not authorized:** M2b merge, M3, Supabase, auth or sync, importing the owner's real V1 backup, deployment.
+
 ## Open clarifications
 
 | ID | Question | Status |

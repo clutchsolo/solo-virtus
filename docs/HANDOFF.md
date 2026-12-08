@@ -86,7 +86,7 @@ See the M2a PR description for the full list.
   2. The predicate `JSON.parse(localStorage.getItem(KEY)).days` throws on `null`.
   3. Playwright fails on a thrown predicate instead of retrying.
 - **Reproduced deterministically** with the unchanged fixtures and helpers (scratch harness, restore delayed 400 ms): the unchanged predicate fails with the identical error. The proposed predicate passes with all assertions kept. 30/30 local runs of the unchanged test pass (the race only shows on slower CI runners).
-- **Proposed fix** (one line; awaiting approval, not applied):
+- **Fix applied (AUTH-6, one line, authorized).** Verified by running the real, updated test under restore delays of 0, 400 and 1500 ms (all pass), and the full V1 suite 38/38. The applied predicate:
   `page.wait_for_function(f"((JSON.parse(localStorage.getItem('{KEY}'))||{{}}).days||{{}})['{MON}']")`.
 
 **Earlier note (superseded by the investigation above):** `tests/test_stabilization.py::test_restore_normalizes_types_and_skips_invalid_dates` can fail on a slow runner. Its `wait_for_function` does `JSON.parse(localStorage.getItem(KEY)).days`, which throws when the item is still null, and Playwright fails on that error instead of retrying. It failed once on the first M2a CI run and passed on the rerun; `index.html` and `tests/` are unchanged. A fix (`(JSON.parse(...)||{}).days`) means editing a V1 test, so it needs owner approval.
