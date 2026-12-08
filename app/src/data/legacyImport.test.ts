@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { canonicalJson, sha256Hex } from '../domain/canonical';
 import { edgeCaseV1Backup, fakePng, syntheticAliases, toBytes, typicalV1Backup } from '../test/v1Fixtures';
 import { syntheticProgram } from '../test/syntheticProgram';
-import { ENTITY_TABLES, type BaseRow, type SvDb } from './db';
+import { ENTITY_TABLES, openProfileDb, type BaseRow, type SvDb } from './db';
 import { PreviewIntegrityError, ProfileMismatchError, StalePreviewError, StorageFullError } from './errors';
 import { stableId } from './ids';
 import { confirmLegacyImport, interruptedImports, sourceBytes, planUndoImport, previewLegacyImport, resumeLegacyImport, undoLegacyImport, type LegacyPreview, type LegacyPreviewResult } from './legacyImport';
@@ -277,10 +277,10 @@ describe('undo (A19, M2-14)', () => {
     expect(await db.import_conflicts.count()).toBe(1);
     const first = (await db.import_ledger.toArray()).find((l) => l.id !== second.ledgerId)!;
     armed = true;
-    await expect(undoLegacyImport(repo, first.id, 50)).rejects.toThrow('closed during undo');
+    await expect(undoLegacyImport(repo, first.id, { chunkSize: 50 })).rejects.toThrow('closed during undo');
     expect((await db.import_ledger.get(first.id))!.status).toBe('undoing');
     armed = false;
-    await undoLegacyImport(repo, first.id, 50);
+    await undoLegacyImport(repo, first.id, { chunkSize: 50 });
     for (const t of ['sessions', 'sets', 'meal_logs']) expect(await live(db, t), t).toBe(0);
     await undoLegacyImport(repo, second.ledgerId!);
     expect((await db.import_conflicts.toArray())[0]!.status).toBe('discarded-by-undo');
@@ -323,5 +323,144 @@ describe('large payloads are stored in chunks (per-value IndexedDB size limits)'
     } finally {
       setChunkSizeForTests(original);
     }
+  });
+});
+
+// ------------------------------------------------------------------ review findings F9, F10 (concurrency)
+
+/** An import interrupted after its first chunk, plus a SECOND database connection (a second tab). */
+async function interruptedWithSecondTab() {
+  let armed = true;
+  const kit = await freshProfileDb((s) => {
+    if (armed && s === 'chunk:1') throw new Error('tab closed');
+  });
+  const p = ok(await previewLegacyImport(kit.repo, toBytes(typicalV1Backup({ days: 120 })), 'v1.json'));
+  await confirmLegacyImport(kit.repo, p).catch(() => undefined);
+  armed = false;
+  const [ledger] = await interruptedImports(kit.repo);
+  const second = await openProfileDb(kit.name);
+  if (second.status !== 'ready') throw new Error(second.status);
+  return { ...kit, ledgerId: ledger!.id, tab2: new Repository(second.db, kit.profileId), db2: second.db };
+}
+const liveCount = async (db: SvDb) => {
+  let n = 0;
+  for (const t of ENTITY_TABLES) n += ((await db.table(t).toArray()) as BaseRow[]).filter((r) => !r.deleted_at && r.source === 'legacy_import').length;
+  return n;
+};
+
+describe('F9: concurrent migration operations (two connections = two tabs)', () => {
+  it('two tabs resuming the same import: exactly one applies each step; counters are exact; the result equals a single import', async () => {
+    const k = await interruptedWithSecondTab();
+    const results = await Promise.allSettled([resumeLegacyImport(k.repo, k.ledgerId), resumeLegacyImport(k.tab2, k.ledgerId)]);
+    expect(results.some((r) => r.status === 'fulfilled')).toBe(true);
+    for (const r of results) if (r.status === 'rejected') expect(String(r.reason)).toMatch(/another tab|now complete/i);
+    const ledger = (await k.db.import_ledger.get(k.ledgerId))!;
+    expect(ledger.status).toBe('complete');
+    expect(Number(ledger.details.written)).toBe((await liveCount(k.db)) + (await k.db.import_conflicts.count()));
+    const single = await freshProfileDb();
+    await confirmLegacyImport(single.repo, ok(await previewLegacyImport(single.repo, toBytes(typicalV1Backup({ days: 120 })), 'v1.json')));
+    expect(await liveCount(k.db)).toBe(await liveCount(single.db));
+    k.db.close();
+    k.db2.close();
+    single.db.close();
+  });
+
+  it('undo in one tab while another resumes: the import ends undone and is never re-marked complete', async () => {
+    const k = await interruptedWithSecondTab();
+    const resuming = resumeLegacyImport(k.repo, k.ledgerId);
+    const undoing = undoLegacyImport(k.tab2, k.ledgerId);
+    const [r1, r2] = await Promise.allSettled([resuming, undoing]);
+    const ledger = (await k.db.import_ledger.get(k.ledgerId))!;
+    if (r2.status === 'fulfilled') {
+      expect(ledger.status).toBe('undone');
+      expect(await liveCount(k.db)).toBe(0); // nothing written by the import remains active
+    } else {
+      expect(r1.status).toBe('fulfilled'); // undo lost the race cleanly: import complete, undo can be retried
+      expect(ledger.status).toBe('complete');
+    }
+    // A completed or undone import never restarts.
+    await expect(resumeLegacyImport(k.repo, k.ledgerId)).rejects.toThrow();
+    k.db.close();
+    k.db2.close();
+  });
+
+  it('undo is idempotent: a second undo (same or other tab) changes nothing and reports the first outcome', async () => {
+    const kit = await freshProfileDb();
+    const r = await confirmLegacyImport(kit.repo, ok(await previewLegacyImport(kit.repo, toBytes(typicalV1Backup({ days: 10 })), 'v1.json')));
+    const first = await undoLegacyImport(kit.repo, r.ledgerId!);
+    const counter = await kit.repo.changeCounter();
+    const again = await undoLegacyImport(kit.repo, r.ledgerId!);
+    expect(again.outcome).toEqual(first.outcome);
+    expect(await kit.repo.changeCounter()).toBe(counter);
+    kit.db.close();
+  });
+
+  it('an undo interrupted part-way resumes to completion with exact counts', async () => {
+    let armed = true;
+    const kit = await freshProfileDb((s) => {
+      if (armed && s === 'undo:2') throw new Error('crash');
+    });
+    const r = await confirmLegacyImport(kit.repo, ok(await previewLegacyImport(kit.repo, toBytes(typicalV1Backup({ days: 20 })), 'v1.json')));
+    const total = await liveCount(kit.db);
+    await expect(undoLegacyImport(kit.repo, r.ledgerId!, { chunkSize: 10 })).rejects.toThrow('crash');
+    expect((await kit.db.import_ledger.get(r.ledgerId!))!.status).toBe('undoing');
+    armed = false;
+    await expect(resumeLegacyImport(kit.repo, r.ledgerId!)).rejects.toThrow(); // an undo in progress is never resumed as an import
+    const done = await undoLegacyImport(kit.repo, r.ledgerId!, { chunkSize: 10 });
+    expect(await liveCount(kit.db)).toBe(0);
+    expect(done.outcome.tombstoned).toBe(total);
+    kit.db.close();
+  });
+});
+
+describe('F10: dependency-safe undo under concurrency', () => {
+  it('a stale undo preview is refused (the data changed after it was shown)', async () => {
+    const kit = await freshProfileDb();
+    const r = await confirmLegacyImport(kit.repo, ok(await previewLegacyImport(kit.repo, toBytes(typicalV1Backup({ days: 10 })), 'v1.json')));
+    const plan = await planUndoImport(kit.repo, r.ledgerId!);
+    const meal = (await kit.db.meal_logs.toArray())[0]!;
+    await kit.repo.update('meal_logs', meal.id, meal.revision, { name: 'edited' } as never, 'edit');
+    await expect(undoLegacyImport(kit.repo, r.ledgerId!, { expectedCounter: plan.changeCounter })).rejects.toBeInstanceOf(StalePreviewError);
+    expect(await liveCount(kit.db)).toBeGreaterThan(0); // nothing undone
+    kit.db.close();
+  });
+
+  it('a child created by another tab during undo keeps its parent alive (no orphan); the count is exact', async () => {
+    const kit = await freshProfileDb();
+    const r = await confirmLegacyImport(kit.repo, ok(await previewLegacyImport(kit.repo, toBytes(typicalV1Backup({ days: 10 })), 'v1.json')));
+    const se = (await kit.db.session_exercises.toArray())[0]!;
+    const second = await openProfileDb(kit.name);
+    if (second.status !== 'ready') throw new Error(second.status);
+    const tab2 = new Repository(second.db, kit.profileId);
+    const orig = kit.repo.internal.write.bind(kit.repo.internal);
+    let n = 0;
+    kit.repo.internal.write = (async (fn: Parameters<typeof orig>[0]) => {
+      if (++n === 3) await seed(tab2, 'sets', { session_exercise_id: se.id, set_number: 99, kind: 'working', side: 'both', load: null, reps: null, rir: null, done: true, legacy: false });
+      return orig(fn);
+    }) as typeof orig;
+    const res = await undoLegacyImport(kit.repo, r.ledgerId!, { chunkSize: 10 });
+    expect((await kit.db.session_exercises.get(se.id))!.deleted_at).toBeNull();
+    expect((await kit.db.sessions.get(se.session_id))!.deleted_at).toBeNull();
+    expect(res.outcome.kept.some((k) => k.id === se.id && /later record/.test(k.reason))).toBe(true);
+    const tombstoned = (await kit.db.record_revisions.toArray()).filter((h) => h.reason === `undo of import ${r.ledgerId}`).length;
+    expect(res.outcome.tombstoned).toBe(tombstoned);
+    kit.db.close();
+    second.db.close();
+  });
+
+  it('an edit made during undo is preserved', async () => {
+    const kit = await freshProfileDb();
+    const r = await confirmLegacyImport(kit.repo, ok(await previewLegacyImport(kit.repo, toBytes(typicalV1Backup({ days: 10 })), 'v1.json')));
+    const meal = (await kit.db.meal_logs.toArray())[0]!;
+    const orig = kit.repo.internal.write.bind(kit.repo.internal);
+    let n = 0;
+    kit.repo.internal.write = (async (fn: Parameters<typeof orig>[0]) => {
+      if (++n === 2) await new Repository(kit.db, kit.profileId).update('meal_logs', meal.id, meal.revision, { name: 'edited mid-undo' } as never, 'edit');
+      return orig(fn);
+    }) as typeof orig;
+    const res = await undoLegacyImport(kit.repo, r.ledgerId!, { chunkSize: 5 });
+    expect(await kit.db.meal_logs.get(meal.id)).toMatchObject({ deleted_at: null, name: 'edited mid-undo' });
+    expect(res.outcome.kept.some((k) => k.id === meal.id)).toBe(true);
+    kit.db.close();
   });
 });

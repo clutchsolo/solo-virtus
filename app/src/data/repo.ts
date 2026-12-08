@@ -236,6 +236,36 @@ export class InternalOps {
     return next;
   }
 
+  /**
+   * Insert a row that is already deleted (a tombstone carried over from a backup), so the deletion is
+   * remembered for future sync even when the record never existed here. No parent check: a tombstone
+   * makes no live reference. Outbox op: delete.
+   */
+  async insertTombstone<T extends BaseRow>(table: EntityTableName, fields: Record<string, unknown> & { id: string }, deletedAt: string, prov: Provenance): Promise<T> {
+    for (const f of SYSTEM_FIELDS) if (f !== 'id' && f in fields) throw new ImmutableError(`${f} is maintained by the repository`);
+    const now = this.now();
+    const row = { ...fields, profile_id: this.repo.profileId, owner_id: null, created_at: now, updated_at: now, revision: 1, deleted_at: deletedAt, schema_version: SCHEMA_VERSION, source: prov.source, source_ref: prov.source_ref ?? null } as unknown as T;
+    this.step('row');
+    await this.repo.db.table(table).add(row);
+    await this.enqueue(table, row, 'delete', null);
+    return row;
+  }
+
+  /** Live rows (in any table) whose parent reference points at `table`/`id`. Uses indexes where they exist. */
+  async liveChildren(table: EntityTableName, id: string): Promise<{ table: EntityTableName; id: string }[]> {
+    const out: { table: EntityTableName; id: string }[] = [];
+    for (const [child, rels] of Object.entries(PARENTS) as [EntityTableName, { field: string; table: EntityTableName }[]][]) {
+      for (const rel of rels) {
+        if (rel.table !== table) continue;
+        const t = this.repo.db.table(child);
+        const indexed = t.schema.indexes.some((i) => i.name === rel.field);
+        const rows = (indexed ? await t.where(rel.field).equals(id).toArray() : (await t.toArray()).filter((r: Record<string, unknown>) => r[rel.field] === id)) as BaseRow[];
+        for (const r of rows) if (!r.deleted_at) out.push({ table: child, id: r.id });
+      }
+    }
+    return out;
+  }
+
   /** Explicit owner-confirmed restore of a tombstoned row; history keeps the tombstone. */
   async restore<T extends BaseRow>(table: EntityTableName, id: string, expectedRevision: number, changes: Partial<Fields<T>>, reason: string): Promise<T> {
     const current = await this.current<T>(table, id, expectedRevision);

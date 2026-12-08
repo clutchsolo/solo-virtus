@@ -1,6 +1,7 @@
 import { Zip, ZipDeflate, ZipPassThrough, zipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
-import { ArchiveRejectedError, DEFAULT_LIMITS, buildZip, isSafePath, readZipSafely, type ArchiveLimits } from './archive';
+import { ArchiveRejectedError, DEFAULT_LIMITS, FORMAT_CEILING, buildZip, isSafePath, readZipSafely, type ArchiveLimits } from './archive';
+const FORMAT_CEILING_FOR_TEST = FORMAT_CEILING;
 
 // A20: archive safety. Every hostile archive is rejected with a specific code before limits are exceeded.
 
@@ -108,5 +109,63 @@ describe('hostile archives are rejected (A20)', () => {
 
   it('defaults are the documented limits', () => {
     expect(DEFAULT_LIMITS).toMatchObject({ maxArchiveBytes: 1024 ** 3, maxTotalBytes: 2 * 1024 ** 3, maxEntries: 20_000, maxRatio: 100 });
+  });
+});
+
+describe('F11: limits constrain actual resource use', () => {
+  const patch32 = (b: Uint8Array, at: number, v: number) => new DataView(b.buffer, b.byteOffset).setUint32(at, v, true);
+  const patch16 = (b: Uint8Array, at: number, v: number) => new DataView(b.buffer, b.byteOffset).setUint16(at, v, true);
+  /** Offset of the first central-directory header. */
+  const cdStart = (b: Uint8Array) => {
+    for (let i = 0; i < b.length - 4; i++) if (b[i] === 0x50 && b[i + 1] === 0x4b && b[i + 2] === 0x01 && b[i + 3] === 0x02) return i;
+    throw new Error('no directory');
+  };
+
+  it('a 40 MB zip bomb is refused with every single allocation ≤ ~16.5 MB (sliced decompression)', () => {
+    const bomb = zipSync({ 'data/a.json': [new Uint8Array(40 * 1024 * 1024), { level: 9 }] });
+    let largest = 0;
+    const r = code(() => readZipSafely(bomb, { ...small, maxRatio: 1e9, maxEntryBytes: 1e9, maxTotalBytes: 1e9 }, (n) => (largest = Math.max(largest, n))));
+    expect(r).toBe('accepted'); // allowed by these generous limits, so it is fully read…
+    expect(largest).toBeLessThanOrEqual(16.5 * 1024 * 1024); // …but never in one huge allocation
+    expect(code(() => readZipSafely(bomb, small))).toBe('entry-too-large'); // the size limit refuses it up front…
+    expect(code(() => readZipSafely(bomb, { ...small, maxEntryBytes: 1e9, maxTotalBytes: 1e9 }))).toBe('ratio'); // …and so does the ratio limit alone
+  });
+
+  it('a bomb whose sizes are only in a data descriptor is caught by the directory preflight', () => {
+    const lying = rawZip([{ name: 'data/x.json', bytes: new Uint8Array(20 * 1024 * 1024), deflate: true }]);
+    expect(code(() => readZipSafely(lying, { ...small, maxEntryBytes: 1e9, maxTotalBytes: 1e9 }))).toBe('ratio');
+  });
+
+  it('a directory that under-declares an entry size is caught while streaming (size-mismatch), before the declared size is exceeded by much', () => {
+    const z = zipSync({ 'data/a.json': [new Uint8Array(3 * 1024 * 1024).fill(7), { level: 9 }] });
+    patch32(z, cdStart(z) + 24, 1000); // claim the entry is 1000 bytes
+    let largest = 0;
+    expect(code(() => readZipSafely(z, FORMAT_CEILING_FOR_TEST, (n) => (largest = Math.max(largest, n))))).toBe('size-mismatch');
+    expect(largest).toBeLessThanOrEqual(16.5 * 1024 * 1024);
+  });
+
+  it('encrypted entries, unknown compression methods, ZIP64 markers and multi-part archives are unsupported', () => {
+    const base = () => zipSync({ 'data/a.json': [enc('{"a":1}'), { level: 6 }] });
+    const enc1 = base();
+    patch16(enc1, cdStart(enc1) + 8, 0x1);
+    expect(code(() => readZipSafely(enc1))).toBe('unsupported');
+    const m = base();
+    patch16(m, cdStart(m) + 10, 12); // bzip2
+    expect(code(() => readZipSafely(m))).toBe('unsupported');
+    const z64 = base();
+    patch32(z64, cdStart(z64) + 24, 0xffffffff);
+    expect(code(() => readZipSafely(z64))).toBe('unsupported');
+  });
+
+  it('local headers must match the directory (a renamed local entry is refused)', () => {
+    const z = zipSync({ 'data/a.json': [enc('{"a":1}'), { level: 0 }] });
+    z[30] = 'X'.charCodeAt(0); // first byte of the local file name
+    expect(code(() => readZipSafely(z))).toBe('malformed');
+  });
+
+  it('entries pointing outside the archive data are refused', () => {
+    const z = zipSync({ 'data/a.json': [enc('{"a":1}'), { level: 0 }] });
+    patch32(z, cdStart(z) + 42, z.length); // local header offset beyond the data
+    expect(code(() => readZipSafely(z))).toBe('malformed');
   });
 });

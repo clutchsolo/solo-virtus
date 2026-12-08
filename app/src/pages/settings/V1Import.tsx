@@ -10,6 +10,7 @@ import {
   type LegacyPreview,
   type UndoPlan,
 } from '../../data/legacyImport';
+import { SUPPORTED, checkFileSize } from '../../domain/backup/limits';
 import { Card, Eyebrow } from '../../ui/primitives';
 import { getRepo, readFile, ui } from './dataAccess';
 
@@ -32,6 +33,7 @@ const LABEL: Record<string, string> = {
   deleted: 'deleted here (not restored)',
   'parent-deleted': 'skipped (parent deleted here)',
 };
+const V1_LIMIT_MB = SUPPORTED.maxV1ImportBytes / 1024 / 1024;
 
 export default function V1Import() {
   const ids = { file: useId(), aliases: useId() };
@@ -77,6 +79,9 @@ export default function V1Import() {
     if (!f) return setState({ kind: 'error', message: 'Choose a V1 backup file first.' });
     const a = aliasRef.current?.files?.[0];
     await run('Checking the backup…', async () => {
+      // Sizes are checked before the files are read into memory (F11).
+      checkFileSize(f, SUPPORTED.maxV1ImportBytes, 'The V1 backup', 'It cannot be imported safely in this app.');
+      if (a) checkFileSize(a, SUPPORTED.maxSmallFileBytes, 'The mapping file', 'Check that you chose the right file.');
       const repo = await getRepo();
       const p = await previewLegacyImport(repo, await readFile(f), f.name, a ? await a.text() : null);
       return p.ok ? { kind: 'preview', preview: p } : { kind: 'error', message: `${f.name} was not imported: ${p.reason}`, ...(p.issues ? { issues: p.issues } : {}) };
@@ -94,10 +99,10 @@ export default function V1Import() {
       return { kind: 'done', message: `Import finished (${r.written} records written in total).` };
     });
   const onUndoPreview = (id: string) => run('Checking what undo would change…', async () => ({ kind: 'undo-preview', plan: await planUndoImport(await getRepo(), id) }));
-  const onUndo = (id: string) =>
+  const onUndo = (plan: UndoPlan) =>
     run('Undoing the import…', async () => {
-      const plan = await undoLegacyImport(await getRepo(), id);
-      return { kind: 'done', message: `Import undone: ${plan.tombstone.length} records removed (kept in history), ${plan.kept.length} kept because they were edited or are used by later records.` };
+      const r = await undoLegacyImport(await getRepo(), plan.ledgerId, { expectedCounter: plan.changeCounter });
+      return { kind: 'done', message: `Import undone: ${r.outcome.tombstoned} records removed (kept in history), ${r.outcome.kept.length} kept because they were edited or are used by later records.` };
     });
 
   return (
@@ -106,7 +111,7 @@ export default function V1Import() {
       <h2 className={ui.h2}>Import a V1 backup</h2>
       <p className={ui.note}>
         Bring history from the current app (V1.1) by choosing a backup file exported from it. You will see a preview first. The original file is stored unchanged, nothing in V1 is
-        changed, and nothing is uploaded.
+        changed, and nothing is uploaded. Files up to {V1_LIMIT_MB} MB are supported.
       </p>
 
       <div className="mt-4 space-y-3">
@@ -183,7 +188,7 @@ export default function V1Import() {
             )}
             {state.plan.conflictsToDiscard > 0 && <p className="text-sm text-stone">{state.plan.conflictsToDiscard} records kept aside by this import will be discarded.</p>}
             <div className="flex flex-wrap gap-3">
-              <button type="button" className={ui.primary} onClick={() => void onUndo(state.plan.ledgerId)}>
+              <button type="button" className={ui.primary} onClick={() => void onUndo(state.plan)}>
                 Undo import
               </button>
               <button type="button" className={ui.secondary} onClick={() => setState({ kind: 'idle' })}>

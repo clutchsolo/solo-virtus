@@ -1,10 +1,11 @@
+import { SUPPORTED, TooLargeError } from '../domain/backup/limits';
 import { canonicalJson, deepFreeze, sha256Hex } from '../domain/canonical';
 import { parseAliasFile, type AliasFile } from '../domain/legacy/aliases';
 import { planV1Import, type ImportPlan, type PlannedRow } from '../domain/legacy/v1Map';
 import { parseV1Backup, type Reject } from '../domain/legacy/v1Parse';
 import type { BaseRow, EntityTableName, LedgerRow } from './db';
 import { putChunks, readChunks } from './chunks';
-import { ImmutableError, NotFoundError, PreviewIntegrityError, ProfileMismatchError, StalePreviewError } from './errors';
+import { ConcurrentOperationError, ImmutableError, NotFoundError, PreviewIntegrityError, ProfileMismatchError, StalePreviewError } from './errors';
 import { programId, stableId } from './ids';
 import { PARENTS, SYSTEM_FIELDS, type Repository } from './repo';
 
@@ -96,6 +97,7 @@ async function classify(repo: Repository, rows: PlannedRow[], parentClass: Map<s
 }
 
 export async function previewLegacyImport(repo: Repository, bytes: Uint8Array, fileName: string, aliasText: string | null = null): Promise<LegacyPreviewResult> {
+  if (bytes.length > SUPPORTED.maxV1ImportBytes) throw new TooLargeError(`The V1 backup "${fileName}"`, bytes.length, SUPPORTED.maxV1ImportBytes, 'It cannot be imported safely in this app.');
   const built = await buildPlan(repo, bytes, aliasText);
   if (!built.ok) return built;
   const sourceSha256 = await sha256Hex(bytes);
@@ -183,15 +185,20 @@ export async function confirmLegacyImport(repo: Repository, preview: LegacyPrevi
 
 async function applyChunks(repo: Repository, ledgerId: string, plan: ImportPlan, onProgress?: (done: number, total: number) => void): Promise<LegacyImportResult> {
   const ops = repo.internal;
-  const ledger = (await repo.db.import_ledger.get(ledgerId))!;
+  const start = (await repo.db.import_ledger.get(ledgerId))!;
   const prov = { source: 'legacy_import' as const, source_ref: `import:${ledgerId}` };
   const parentClass = new Map<string, RowClass>();
-  let written = Number(ledger.details.written ?? 0);
-  // Rebuild parent classes for chunks already applied (their rows now exist).
-  for (let i = 0; i < ledger.cursor; i++) await repo.db.transaction('r', repo.db.tables, () => classify(repo, plan.chunks[i]!, parentClass));
-  for (let i = ledger.cursor; i < plan.chunks.length; i++) {
-    written += await ops.write(async () => {
+  // Parent classes of chunks already applied (their rows now exist).
+  for (let i = 0; i < start.cursor; i++) await repo.db.transaction('r', repo.db.tables, () => classify(repo, plan.chunks[i]!, parentClass));
+  for (let i = start.cursor; i < plan.chunks.length; i++) {
+    await ops.write(async () => {
       ops.step(`chunk:${i}`);
+      // F9: the ledger is checked and advanced in the SAME transaction as the rows. IndexedDB serializes
+      // read-write transactions across tabs, so two tabs can never apply the same step twice, and an
+      // import that was undone or completed elsewhere is never continued or re-marked.
+      const cur = await repo.db.import_ledger.get(ledgerId);
+      if (!cur || cur.status !== 'applying') throw new ConcurrentOperationError(`This import is now ${cur?.status ?? 'missing'} (changed in another tab or step); nothing more was written.`);
+      if (cur.cursor !== i) throw new ConcurrentOperationError('Another tab is continuing this import; nothing was written here.');
       let n = 0;
       const classes = await classify(repo, plan.chunks[i]!, parentClass);
       for (const [r, c] of classes) {
@@ -202,7 +209,6 @@ async function applyChunks(repo: Repository, ledgerId: string, plan: ImportPlan,
         } else if (c === 'conflict' || c === 'parent-conflict') {
           const id = stableId(`conflict:${r.table}:${r.id}:${r.hash}`);
           if (!(await repo.db.import_conflicts.get(id))) {
-            const parentId = r.parent ? stableId(`conflict-parent:${r.parent.id}`) : null;
             await repo.db.import_conflicts.add({
               id,
               import_id: ledgerId,
@@ -210,7 +216,7 @@ async function applyChunks(repo: Repository, ledgerId: string, plan: ImportPlan,
               row_id: r.id,
               incoming: { ...r.fields, legacy_hash: r.hash },
               active: c === 'conflict' ? ((await repo.db.table(r.table).get(r.id)) ?? null) : null,
-              parent_conflict_id: c === 'parent-conflict' ? parentId : null,
+              parent_conflict_id: c === 'parent-conflict' && r.parent ? stableId(`conflict-parent:${r.parent.id}`) : null,
               status: 'open',
               created_at: ops.now(),
             });
@@ -218,22 +224,20 @@ async function applyChunks(repo: Repository, ledgerId: string, plan: ImportPlan,
           }
         }
       }
-      const cur = (await repo.db.import_ledger.get(ledgerId))!;
-      await repo.db.import_ledger.put({ ...cur, cursor: i + 1, updated_at: ops.now(), details: { ...cur.details, written: written + n } });
+      await repo.db.import_ledger.put({ ...cur, cursor: i + 1, updated_at: ops.now(), details: { ...cur.details, written: Number(cur.details.written ?? 0) + n } });
       await ops.bump();
-      return n;
     });
     onProgress?.(i + 1, plan.chunks.length);
   }
-  await ops.write(async () => {
-    const cur = (await repo.db.import_ledger.get(ledgerId))!;
+  return ops.write(async () => {
+    const cur = await repo.db.import_ledger.get(ledgerId);
+    if (!cur || cur.status !== 'applying' || cur.cursor !== plan.chunks.length) throw new ConcurrentOperationError(`This import is now ${cur?.status ?? 'missing'}; it was not marked complete.`);
     const conflicts = await repo.db.import_conflicts.where('import_id').equals(ledgerId).count();
-    await repo.db.import_ledger.put({ ...cur, status: 'complete', updated_at: ops.now(), details: { ...cur.details, written, conflicts } });
+    await repo.db.import_ledger.put({ ...cur, status: 'complete', updated_at: ops.now(), details: { ...cur.details, conflicts } });
+    return { ledgerId, status: 'complete' as const, written: Number(cur.details.written ?? 0) };
   });
-  return { ledgerId, status: 'complete', written };
 }
 
-/** Imports that stopped part-way (tab closed, crash, quota): offered for resume or undo. */
 export async function interruptedImports(repo: Repository): Promise<LedgerRow[]> {
   return (await repo.db.import_ledger.where('status').anyOf('applying', 'undoing').toArray()).filter((l) => l.kind === 'v1-import');
 }
@@ -261,13 +265,20 @@ export type UndoPlan = {
   kept: { table: EntityTableName; id: string; reason: 'edited after import' | 'referenced by a later record' | 'parent of a kept record' }[];
   alreadyDeleted: number;
   conflictsToDiscard: number;
+  /** The data state this preview describes; undo refuses to run if it changed (F10). */
+  changeCounter: number;
+};
+export type UndoOutcome = {
+  tombstoned: number;
+  kept: { table: EntityTableName; id: string; reason: string }[];
 };
 
-/** What undo would do (read-only): which imported rows go, which stay and why. */
+/** What undo would do (read-only, one consistent read): which imported rows go, which stay and why. */
 export async function planUndoImport(repo: Repository, ledgerId: string): Promise<UndoPlan> {
-  const ledger = await repo.db.import_ledger.get(ledgerId);
-  if (!ledger || ledger.kind !== 'v1-import') throw new NotFoundError(`Import ${ledgerId} not found`);
   return repo.db.transaction('r', repo.db.tables, async () => {
+    const ledger = await repo.db.import_ledger.get(ledgerId);
+    if (!ledger || ledger.kind !== 'v1-import') throw new NotFoundError(`Import ${ledgerId} not found`);
+    if (ledger.status === 'undone') throw new ImmutableError('This import has already been undone.');
     const ref = `import:${ledgerId}`;
     const mine = new Map<string, { table: EntityTableName; row: BaseRow }>();
     let alreadyDeleted = 0;
@@ -280,7 +291,6 @@ export async function planUndoImport(repo: Repository, ledgerId: string): Promis
     }
     const kept = new Map<string, UndoPlan['kept'][number]>();
     for (const { table, row } of mine.values()) if (row.revision > 1) kept.set(row.id, { table, id: row.id, reason: 'edited after import' });
-    // Live children that are not part of this import keep their parents (no orphans).
     for (const [child, parents] of Object.entries(PARENTS) as [EntityTableName, { field: string; table: EntityTableName }[]][]) {
       for (const p of parents) {
         for (const row of (await repo.db.table(child).toArray()) as (BaseRow & Record<string, unknown>)[]) {
@@ -290,7 +300,6 @@ export async function planUndoImport(repo: Repository, ledgerId: string): Promis
         }
       }
     }
-    // Parents of kept imported rows stay too (repeat until stable).
     for (let changed = true; changed; ) {
       changed = false;
       for (const k of [...kept.values()]) {
@@ -307,39 +316,71 @@ export async function planUndoImport(repo: Repository, ledgerId: string): Promis
     }
     const tombstone = UNDO_ORDER.flatMap((t) => [...mine.values()].filter((m) => m.table === t && !kept.has(m.row.id)).map((m) => ({ table: t, id: m.row.id, revision: m.row.revision })));
     const conflictsToDiscard = (await repo.db.import_conflicts.where('import_id').equals(ledgerId).toArray()).filter((c) => c.status === 'open').length;
-    return { ledgerId, tombstone, kept: [...kept.values()], alreadyDeleted, conflictsToDiscard };
+    return { ledgerId, tombstone, kept: [...kept.values()], alreadyDeleted, conflictsToDiscard, changeCounter: await repo.changeCounter() };
   });
 }
 
-/** Undo an import: tombstone its unedited, unreferenced rows children-first. Resumable and idempotent. */
-export async function undoLegacyImport(repo: Repository, ledgerId: string, chunkSize = 200): Promise<UndoPlan> {
+/**
+ * Undo an import (A19, F9, F10). With `expectedCounter` (from the preview the owner saw) a stale preview is
+ * refused. The import is switched to "undoing" atomically, which stops any resume in another tab. Every
+ * row is re-checked when it is about to be tombstoned: rows edited since the plan, or with a live record
+ * depending on them, are kept and reported. Resumable and idempotent; reports the ACTUAL outcome.
+ */
+export async function undoLegacyImport(repo: Repository, ledgerId: string, opts: { chunkSize?: number; expectedCounter?: number } = {}): Promise<UndoPlan & { outcome: UndoOutcome }> {
   const ops = repo.internal;
+  const chunkSize = opts.chunkSize ?? 200;
+  const existing = await repo.db.import_ledger.get(ledgerId);
+  if (existing?.kind === 'v1-import' && existing.status === 'undone') {
+    // Idempotent: undoing again changes nothing and reports what the undo did.
+    const done = (existing.details.undo as UndoOutcome | undefined) ?? { tombstoned: 0, kept: [] };
+    return { ledgerId, tombstone: [], kept: [], alreadyDeleted: 0, conflictsToDiscard: 0, changeCounter: await repo.changeCounter(), outcome: done };
+  }
   const plan = await planUndoImport(repo, ledgerId);
   await ops.write(async () => {
-    const l = (await repo.db.import_ledger.get(ledgerId))!;
-    await repo.db.import_ledger.put({ ...l, status: 'undoing', updated_at: ops.now() });
+    if (opts.expectedCounter !== undefined && (await repo.changeCounter()) !== opts.expectedCounter) throw new StalePreviewError();
+    const l = await repo.db.import_ledger.get(ledgerId);
+    if (!l || l.status === 'undone') throw new ConcurrentOperationError('This import was already undone (perhaps in another tab).');
+    const prior = (l.details.undo as UndoOutcome | undefined) ?? { tombstoned: 0, kept: [] };
+    await repo.db.import_ledger.put({ ...l, status: 'undoing', updated_at: ops.now(), details: { ...l.details, undo: { tombstoned: prior.tombstoned, kept: [] } } });
+    await ops.bump();
   });
   for (let i = 0; i < plan.tombstone.length; i += chunkSize) {
     await ops.write(async () => {
       ops.step(`undo:${i / chunkSize}`);
+      const l = await repo.db.import_ledger.get(ledgerId);
+      if (l?.status !== 'undoing') throw new ConcurrentOperationError(`This undo was ${l?.status ?? 'removed'} in another tab; stopped.`);
+      const outcome = l.details.undo as UndoOutcome;
       for (const t of plan.tombstone.slice(i, i + chunkSize)) {
         const current = (await repo.db.table(t.table).get(t.id)) as BaseRow | undefined;
         if (!current || current.deleted_at) continue; // idempotent
-        if (current.revision !== t.revision) continue; // edited since the plan: kept
+        if (current.revision !== t.revision) {
+          outcome.kept.push({ table: t.table, id: t.id, reason: 'edited after the undo was planned' });
+          continue;
+        }
+        if ((await ops.liveChildren(t.table, t.id)).length) {
+          outcome.kept.push({ table: t.table, id: t.id, reason: 'referenced by a later record' });
+          continue;
+        }
         await ops.tombstone(t.table, t.id, t.revision, `undo of import ${ledgerId}`);
+        outcome.tombstoned++;
       }
+      await repo.db.import_ledger.put({ ...l, updated_at: ops.now(), details: { ...l.details, undo: outcome } });
       await ops.bump();
     });
   }
-  await ops.write(async () => {
+  const outcome = await ops.write(async () => {
+    const l = await repo.db.import_ledger.get(ledgerId);
+    if (l?.status !== 'undoing') throw new ConcurrentOperationError(`This undo was ${l?.status ?? 'removed'} in another tab.`);
     for (const c of await repo.db.import_conflicts.where('import_id').equals(ledgerId).toArray()) {
       if (c.status === 'open') await repo.db.import_conflicts.put({ ...c, status: 'discarded-by-undo' });
     }
-    const l = (await repo.db.import_ledger.get(ledgerId))!;
-    await repo.db.import_ledger.put({ ...l, status: 'undone', updated_at: ops.now(), details: { ...l.details, undo: { tombstoned: plan.tombstone.length, kept: plan.kept } } });
+    const done = l.details.undo as UndoOutcome;
+    const final: UndoOutcome = { tombstoned: done.tombstoned, kept: [...plan.kept, ...done.kept] };
+    await repo.db.import_ledger.put({ ...l, status: 'undone', updated_at: ops.now(), details: { ...l.details, undo: final } });
     await ops.bump();
+    return final;
   });
-  return plan;
+  return { ...plan, outcome };
 }
 
 /** Active records only: quarantined conflicts are never part of these (A17). */

@@ -42,6 +42,11 @@ export class ProfileMismatchError extends Error {
   }
 }
 
+/** Another tab (or an interrupted step) changed this operation's state; nothing was written by this attempt. */
+export class ConcurrentOperationError extends Error {
+  override name = 'ConcurrentOperationError';
+}
+
 /** A preview that this app did not issue, or whose content no longer matches its validation. */
 export class PreviewIntegrityError extends Error {
   override name = 'PreviewIntegrityError';

@@ -1,22 +1,36 @@
 import { z } from 'zod';
-import { buildZip, readZipSafely, DEFAULT_LIMITS, type ArchiveLimits } from '../domain/backup/archive';
+import { buildZip, readZipSafely, scanCentralDirectory, type ArchiveLimits } from '../domain/backup/archive';
+import { SUPPORTED, SUPPORTED_ARCHIVE_LIMITS, TooLargeError } from '../domain/backup/limits';
 import { canonicalJson, deepFreeze, sha256Hex } from '../domain/canonical';
-import { isLocalDate } from '../domain/dates';
 import { imageMatches, IMAGE_TYPES } from '../domain/legacy/v1Parse';
+import { LOCAL_SCHEMAS, ROW_SCHEMAS, checkRowSemantics } from './backupSchemas';
+import { putChunks, readChunks } from './chunks';
 import { DB_VERSION, ENTITY_TABLES, type BaseRow, type EntityTableName, type LedgerRow, type LegacySourceRow } from './db';
 import { ImmutableError, NotFoundError, PreviewIntegrityError, ProfileMismatchError, StalePreviewError } from './errors';
-import { programVersionId, stableId } from './ids';
-import { putChunks, readChunks } from './chunks';
+import { stableId } from './ids';
 import { PARENTS, SYSTEM_FIELDS, type Repository } from './repo';
 
-// Backup and restore (D14, A17, A20–A24). Backups are complete, portable ZIP files — and NOT encrypted.
+// Backup and restore (D14, A17, A20–A24; review F7, F8, F10, F11, F12). Backups are complete, portable
+// ZIP files — and NOT encrypted.
 //
-// Export reads every included store in ONE read transaction (a consistent logical snapshot even while
-// other tabs write), then hashes and zips outside it. Restore never writes before the whole archive has
-// passed the safety limits, manifest, checksum, image, record and reference checks. Merge (default) adds
-// what is missing and quarantines differences; Replace (typed confirmation) makes this profile match the
-// backup with revisioned writes. Both store a pre-restore snapshot first (or refuse), apply in one
-// transaction, and can be undone without discarding records created or changed after the restore.
+// Export reads every included store in ONE read transaction (a consistent logical snapshot), then checks
+// every photo and source against its checksum OUTSIDE it: anything unreadable or corrupt is omitted and
+// listed, and the backup is marked incomplete — never presented as complete or as verified. Export is
+// refused if the archive would exceed the supported limits (checked early from the stored bytes, then
+// exactly on the built archive with restore's own preflight), so every backup the app makes can also be
+// restored by it.
+//
+// Restore never writes before the archive passes the safety limits and full domain validation (strict
+// table schemas, program schema, deterministic ids, references, unique keys, photo/source consistency,
+// bookkeeping integrity). Deletion semantics (F7):
+// - a record deleted here is never brought back by a restore unless the owner explicitly chose
+//   "restore records deleted here" (previewed and counted), which is a revisioned undelete;
+// - an incoming tombstone is kept even when the record never existed here (remembered for sync);
+// - immutable program versions and append-only skill history are never rewritten or deleted by Replace;
+// - nothing is deleted while a live record still depends on it, and no live child is attached to a
+//   deleted or quarantined parent;
+// - an incomplete backup never causes deletions in Replace (its gaps could be read failures).
+// Undo (F10) re-checks every row at execution time; a stale undo preview is refused.
 
 export const BACKUP_FORMAT = 'solo-virtus-backup';
 export const BACKUP_FORMAT_VERSION = 1;
@@ -30,10 +44,13 @@ export const EXCLUSIONS = [
   { store: 'blob_chunks', reason: 'storage parts; their content is exported as sources/ files' },
 ] as const;
 const LOCAL_DATA = ['record_revisions', 'import_ledger', 'import_conflicts', 'legacy_sources'] as const;
+const DATA_TABLES = [...ENTITY_TABLES, ...LOCAL_DATA] as const;
 const EXT: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' };
 const enc = (s: string) => new TextEncoder().encode(s);
 
-const fileEntry = z.strictObject({ path: z.string().max(200), sha256: z.string().regex(/^[0-9a-f]{64}$/), bytes: z.int().min(0) });
+const hex64 = z.string().regex(/^[0-9a-f]{64}$/);
+const fileEntry = z.strictObject({ path: z.string().max(200), sha256: hex64, bytes: z.int().min(0) });
+const omittedEntry = z.strictObject({ kind: z.enum(['photo', 'source']), id: z.string().max(100), reason: z.string().max(300) });
 export const manifestSchema = z.strictObject({
   format: z.literal(BACKUP_FORMAT),
   format_version: z.literal(BACKUP_FORMAT_VERSION),
@@ -44,9 +61,10 @@ export const manifestSchema = z.strictObject({
   change_counter: z.int().min(0),
   counts: z.record(z.string(), z.int().min(0)),
   files: z.array(fileEntry).max(20_000),
-  photos: z.array(z.strictObject({ id: z.string().max(100), sha256: z.string().regex(/^[0-9a-f]{64}$/), media_type: z.enum(IMAGE_TYPES as [string, ...string[]]), path: z.string().max(200) })),
-  sources: z.array(z.strictObject({ id: z.string().max(100), sha256: z.string().regex(/^[0-9a-f]{64}$/), path: z.string().max(200) })),
+  photos: z.array(z.strictObject({ id: z.string().max(100), sha256: hex64, media_type: z.enum(IMAGE_TYPES as [string, ...string[]]), path: z.string().max(200) })),
+  sources: z.array(z.strictObject({ id: z.string().max(100), sha256: hex64, path: z.string().max(200) })),
   incomplete: z.union([z.literal(false), z.strictObject({ reasons: z.array(z.string().max(300)).min(1) })]),
+  omitted: z.array(omittedEntry),
   exclusions: z.array(z.strictObject({ store: z.string(), reason: z.string() })),
   notice: z.string(),
 });
@@ -54,40 +72,64 @@ export type Manifest = z.output<typeof manifestSchema>;
 
 export type ExportResult = { bytes: Uint8Array; manifest: Manifest; fileName: string };
 
-/** Export a complete, consistent backup of this profile. Never writes to the database. */
-export async function exportBackup(repo: Repository, appVersion = '0.2.0-m2b'): Promise<ExportResult> {
+/** Export a consistent backup of this profile (never writes). Refused before building if too large. */
+export async function exportBackup(repo: Repository, appVersion = '0.2.0-m2b', limitBytes: number = SUPPORTED.maxBackupBytes): Promise<ExportResult> {
   const snapshot = await repo.db.transaction('r', repo.db.tables, async () => {
     const tables: Record<string, unknown[]> = {};
-    for (const t of [...ENTITY_TABLES, ...LOCAL_DATA]) tables[t] = await repo.db.table(t).toArray();
+    for (const t of DATA_TABLES) tables[t] = await repo.db.table(t).toArray();
     const blobs = await repo.db.photo_blobs.toArray();
-    const sourceBytes = new Map<string, Uint8Array>();
-    for (const s of tables.legacy_sources as LegacySourceRow[]) sourceBytes.set(s.id, await readChunks(repo.db, `source:${s.id}`, s.chunks, s.byte_length));
-    const counter = await repo.changeCounter();
-    return { tables, blobs, sourceBytes, counter };
+    const sourceBytes = new Map<string, Uint8Array | string>();
+    for (const s of tables.legacy_sources as LegacySourceRow[]) {
+      try {
+        sourceBytes.set(s.id, await readChunks(repo.db, `source:${s.id}`, s.chunks, s.byte_length));
+      } catch (e) {
+        sourceBytes.set(s.id, (e as Error).message); // unreadable: reported below, never fatal (F12)
+      }
+    }
+    return { tables, blobs, sourceBytes, counter: await repo.changeCounter() };
   });
-  const files: { path: string; bytes: Uint8Array; store?: boolean }[] = [];
+
+  // Budget (F11). Photos and sources are stored uncompressed, so their total is a LOWER bound on the
+  // archive size: refuse early, before building anything, when that alone is too large.
+  const tooLarge = (bytes: number) =>
+    new TooLargeError('This backup', bytes, limitBytes, 'Photos and imported V1 files are usually the largest part. Your data stays on this device; please report this so the supported size can be reviewed.');
+  const blobBytes = snapshot.blobs.reduce((n, b) => n + b.bytes.length, 0);
+  const sourceTotal = [...snapshot.sourceBytes.values()].reduce((n, b) => n + (typeof b === 'string' ? 0 : b.length), 0);
+  if (blobBytes + sourceTotal > limitBytes) throw tooLarge(blobBytes + sourceTotal);
+  const json = Object.fromEntries(DATA_TABLES.map((t) => [t, enc(JSON.stringify(snapshot.tables[t]))]));
+
+  const files: { path: string; bytes: Uint8Array; store?: boolean }[] = DATA_TABLES.map((t) => ({ path: `data/${t}.json`, bytes: json[t]! }));
   const reasons: string[] = [];
-  const sources = (snapshot.tables.legacy_sources as LegacySourceRow[]).map((s) => ({ ...s, bytes: snapshot.sourceBytes.get(s.id)! }));
-  for (const [t, rows] of Object.entries(snapshot.tables)) files.push({ path: `data/${t}.json`, bytes: enc(JSON.stringify(rows)) });
+  const omitted: Manifest['omitted'] = [];
   const blobById = new Map(snapshot.blobs.map((b) => [b.id, b]));
   const photos: Manifest['photos'] = [];
   for (const m of snapshot.tables.photo_meta as (BaseRow & { sha256: string; media_type: string })[]) {
     const blob = blobById.get(m.id);
-    if (!blob) {
-      if (!m.deleted_at) reasons.push(`photo ${m.id} could not be read from this device`);
+    const why = !blob ? 'could not be read from this device' : (await sha256Hex(blob.bytes)) !== m.sha256 || blob.sha256 !== m.sha256 ? 'is damaged on this device (checksum mismatch)' : null;
+    if (why) {
+      omitted.push({ kind: 'photo', id: m.id, reason: why });
+      reasons.push(`photo ${m.id} ${why}; not included`);
       continue;
     }
-    const path = `photos/${m.id}.${EXT[blob.media_type] ?? 'bin'}`;
-    files.push({ path, bytes: blob.bytes, store: true });
-    photos.push({ id: m.id, sha256: blob.sha256, media_type: blob.media_type, path });
+    const path = `photos/${m.id}.${EXT[blob!.media_type] ?? 'bin'}`;
+    files.push({ path, bytes: blob!.bytes, store: true });
+    photos.push({ id: m.id, sha256: m.sha256, media_type: blob!.media_type, path });
   }
-  const srcEntries: Manifest['sources'] = [];
-  for (const s of sources) {
+  const sources: Manifest['sources'] = [];
+  for (const s of snapshot.tables.legacy_sources as LegacySourceRow[]) {
+    const b = snapshot.sourceBytes.get(s.id)!;
+    // Corrupt bytes are never presented as the verified original (F12).
+    const why = typeof b === 'string' ? `could not be read (${b})` : (await sha256Hex(b)) !== s.sha256 ? 'is damaged on this device (checksum mismatch)' : null;
+    if (why) {
+      omitted.push({ kind: 'source', id: s.id, reason: why });
+      reasons.push(`original V1 file ${s.file_name} ${why}; not included`);
+      continue;
+    }
     const path = `sources/${s.id}.bin`;
-    files.push({ path, bytes: s.bytes, store: true });
-    srcEntries.push({ id: s.id, sha256: s.sha256, path });
+    files.push({ path, bytes: b as Uint8Array, store: true });
+    sources.push({ id: s.id, sha256: s.sha256, path });
   }
-  files.push({ path: 'README.txt', bytes: enc(`SOLO Virtus backup (format ${BACKUP_FORMAT} v${BACKUP_FORMAT_VERSION}).\n\n${NOT_ENCRYPTED_NOTICE}\n`) });
+  files.push({ path: 'README.txt', bytes: enc(`SOLO Virtus backup (format ${BACKUP_FORMAT} v${BACKUP_FORMAT_VERSION}).\n\n${NOT_ENCRYPTED_NOTICE}\n${reasons.length ? `\nINCOMPLETE BACKUP: ${reasons.join('; ')}\n` : ''}`) });
   const manifest: Manifest = {
     format: BACKUP_FORMAT,
     format_version: BACKUP_FORMAT_VERSION,
@@ -96,19 +138,28 @@ export async function exportBackup(repo: Repository, appVersion = '0.2.0-m2b'): 
     exported_at: repo.internal.now(),
     profile_id: repo.profileId,
     change_counter: snapshot.counter,
-    counts: Object.fromEntries(Object.entries(snapshot.tables).map(([t, rows]) => [t, rows.length])),
+    counts: Object.fromEntries(DATA_TABLES.map((t) => [t, snapshot.tables[t]!.length])),
     files: await Promise.all(files.map(async (f) => ({ path: f.path, sha256: await sha256Hex(f.bytes), bytes: f.bytes.length }))),
     photos,
-    sources: srcEntries,
+    sources,
     incomplete: reasons.length ? { reasons } : false,
+    omitted,
     exclusions: EXCLUSIONS.map((e) => ({ ...e })),
     notice: NOT_ENCRYPTED_NOTICE,
   };
   const bytes = buildZip([{ path: 'manifest.json', bytes: enc(JSON.stringify(manifest, null, 2)) }, ...files]);
-  return { bytes, manifest, fileName: `solo-virtus-backup-${manifest.exported_at.slice(0, 10)}.zip` };
+  // Exact check on the built archive with the SAME preflight restore uses: every backup this app
+  // exports passes restore's size, total, entry and ratio limits (F11). Export writes nothing.
+  if (bytes.length > limitBytes) throw tooLarge(bytes.length);
+  try {
+    scanCentralDirectory(bytes, { ...SUPPORTED_ARCHIVE_LIMITS, maxArchiveBytes: limitBytes });
+  } catch (e) {
+    throw new TooLargeError('This backup', bytes.length, limitBytes, `It could not be restored by this app (${(e as Error).message.replace(/^Backup not restored, nothing was changed: /, '')}). Your data stays on this device; please report this.`);
+  }
+  return { bytes, manifest, fileName: `solo-virtus-backup-${manifest.exported_at.slice(0, 10)}${reasons.length ? '-INCOMPLETE' : ''}.zip` };
 }
 
-// ------------------------------------------------------------------ validation
+// ------------------------------------------------------------------ validation (F8)
 
 export class BackupInvalidError extends Error {
   override name = 'BackupInvalidError';
@@ -117,48 +168,13 @@ export class BackupInvalidError extends Error {
   }
 }
 
-const SOURCES = ['manual', 'program_import', 'legacy_import', 'restore', 'system'];
-type Kind = 'string' | 'number' | 'boolean' | 'object' | 'date' | 'string|null';
-const REQUIRED: Record<EntityTableName, Record<string, Kind>> = {
-  programs: { key: 'string', name: 'string' },
-  exercises: { program_id: 'string', key: 'string', name: 'string' },
-  program_versions: { program_id: 'string', program_key: 'string', content_sha256: 'string', effective_from: 'date', import_seq: 'number', content: 'object' },
-  skill_stage_log: { pathway_key: 'string', stage_key: 'string', program_version_id: 'string', recorded_at: 'string' },
-  sessions: { local_date: 'date', status: 'string', program_version_id: 'string|null' },
-  session_exercises: { session_id: 'string', order: 'number', legacy_name: 'string' },
-  sets: { session_exercise_id: 'string', set_number: 'number', done: 'boolean' },
-  activities: { local_date: 'date', kind: 'string' },
-  mobility_completions: { local_date: 'date' },
-  meal_logs: { local_date: 'date' },
-  checkins: { local_date: 'date' },
-  recovery_metrics: { local_date: 'date', metric: 'string', value: 'object' },
-  bodyweights: { local_date: 'date', weight: 'object' },
-  photo_meta: { sha256: 'string', media_type: 'string', bytes: 'number' },
-  profile: {},
-  preferences: {},
-};
-const isKind = (v: unknown, k: Kind) =>
-  k === 'date' ? isLocalDate(v) : k === 'string|null' ? v === null || typeof v === 'string' : k === 'object' ? !!v && typeof v === 'object' : typeof v === k;
+type Row = BaseRow & Record<string, unknown>;
+export type ParsedBackup = { manifest: Manifest; rows: Record<string, Row[]>; local: Record<string, Record<string, unknown>[]>; photos: Map<string, { bytes: Uint8Array; media_type: string; sha256: string }>; sources: Map<string, Uint8Array> };
 
-function checkRow(table: EntityTableName, r: unknown, i: number): BaseRow & Record<string, unknown> {
-  const bad = (why: string) => new BackupInvalidError(`data/${table}.json row ${i}: ${why}`);
-  if (!r || typeof r !== 'object' || Array.isArray(r)) throw bad('not an object');
-  const x = r as Record<string, unknown>;
-  if (typeof x.id !== 'string' || !x.id || x.id.length > 100) throw bad('invalid id');
-  if (typeof x.profile_id !== 'string' || x.owner_id !== null) throw bad('invalid ownership fields');
-  if (typeof x.created_at !== 'string' || typeof x.updated_at !== 'string') throw bad('invalid timestamps');
-  if (!Number.isInteger(x.revision) || (x.revision as number) < 1) throw bad('invalid revision');
-  if (x.deleted_at !== null && typeof x.deleted_at !== 'string') throw bad('invalid deleted_at');
-  if (!Number.isInteger(x.schema_version) || !SOURCES.includes(x.source as string)) throw bad('invalid provenance');
-  if (x.source_ref !== null && typeof x.source_ref !== 'string') throw bad('invalid source_ref');
-  for (const [f, k] of Object.entries(REQUIRED[table])) if (!isKind(x[f], k)) throw bad(`field "${f}" is missing or not a ${k}`);
-  return x as BaseRow & Record<string, unknown>;
-}
+const issue = (e: z.ZodError) => `${e.issues[0]?.path.join('.') || '(record)'}: ${e.issues[0]?.message}`;
 
-type Parsed = { manifest: Manifest; rows: Record<string, (BaseRow & Record<string, unknown>)[]>; local: Record<string, Record<string, unknown>[]>; photos: Map<string, { bytes: Uint8Array; media_type: string; sha256: string }>; sources: Map<string, Uint8Array> };
-
-/** Validate a backup completely (A20) without touching the database. */
-export async function parseBackup(bytes: Uint8Array, limits: ArchiveLimits = DEFAULT_LIMITS): Promise<Parsed> {
+/** Validate a backup completely (A20, F8) without touching the database. */
+export async function parseBackup(bytes: Uint8Array, limits: ArchiveLimits = SUPPORTED_ARCHIVE_LIMITS): Promise<ParsedBackup> {
   const files = readZipSafely(bytes, limits);
   const mf = files.get('manifest.json');
   if (!mf) throw new BackupInvalidError('manifest.json is missing.');
@@ -169,7 +185,7 @@ export async function parseBackup(bytes: Uint8Array, limits: ArchiveLimits = DEF
     throw new BackupInvalidError('manifest.json is not valid JSON.');
   }
   const m = manifestSchema.safeParse(json);
-  if (!m.success) throw new BackupInvalidError(`manifest.json is invalid (${m.error.issues[0]?.path.join('.')}: ${m.error.issues[0]?.message}).`);
+  if (!m.success) throw new BackupInvalidError(`manifest.json is invalid (${issue(m.error)}).`);
   const manifest = m.data;
   if (manifest.schema_version > DB_VERSION) throw new BackupInvalidError(`it was made by a newer app (schema ${manifest.schema_version}); update the app first.`);
   const listed = new Set(manifest.files.map((f) => f.path));
@@ -180,60 +196,115 @@ export async function parseBackup(bytes: Uint8Array, limits: ArchiveLimits = DEF
     if (!got) throw new BackupInvalidError(`"${f.path}" is missing.`);
     if (got.length !== f.bytes || (await sha256Hex(got)) !== f.sha256) throw new BackupInvalidError(`"${f.path}" does not match its checksum (damaged or altered).`);
   }
+  for (const t of DATA_TABLES) if (!listed.has(`data/${t}.json`)) throw new BackupInvalidError(`required file data/${t}.json is missing.`);
+  if ((manifest.incomplete === false) !== (manifest.omitted.length === 0)) throw new BackupInvalidError('the incomplete flag and the list of omitted items disagree.');
   const readJson = (path: string): unknown[] => {
-    const b = files.get(path);
-    if (!b) return [];
     let v: unknown;
     try {
-      v = JSON.parse(new TextDecoder().decode(b));
+      v = JSON.parse(new TextDecoder().decode(files.get(path)!));
     } catch {
       throw new BackupInvalidError(`"${path}" is not valid JSON.`);
     }
     if (!Array.isArray(v)) throw new BackupInvalidError(`"${path}" is not a list of records.`);
     return v;
   };
-  const rows: Parsed['rows'] = {};
+  const rows: ParsedBackup['rows'] = {};
   for (const t of ENTITY_TABLES) {
-    rows[t] = readJson(`data/${t}.json`).map((r, i) => checkRow(t, r, i));
-    if (rows[t]!.length !== (manifest.counts[t] ?? 0)) throw new BackupInvalidError(`data/${t}.json has ${rows[t]!.length} records but the manifest says ${manifest.counts[t] ?? 0}.`);
-    if (new Set(rows[t]!.map((r) => r.id)).size !== rows[t]!.length) throw new BackupInvalidError(`data/${t}.json repeats a record id.`);
+    rows[t] = readJson(`data/${t}.json`).map((r, i) => {
+      const v = ROW_SCHEMAS[t].safeParse(r);
+      if (!v.success) throw new BackupInvalidError(`data/${t}.json record ${i}: ${issue(v.error)}`);
+      return r as Row;
+    });
   }
-  // Immutable program versions must still match their own content (A16).
-  for (const v of rows.program_versions!) {
-    const sha = await sha256Hex(canonicalJson(v.content));
-    if (sha !== v.content_sha256 || programVersionId(v.program_key as string, sha) !== v.id) throw new BackupInvalidError(`program version ${v.id} does not match its content.`);
-  }
-  const local: Parsed['local'] = {};
+  const local: ParsedBackup['local'] = {};
   for (const t of LOCAL_DATA) {
     local[t] = readJson(`data/${t}.json`).map((r, i) => {
-      if (!r || typeof r !== 'object' || typeof (r as { id?: unknown }).id !== 'string') throw new BackupInvalidError(`data/${t}.json row ${i} is invalid.`);
+      const v = LOCAL_SCHEMAS[t].safeParse(r);
+      if (!v.success) throw new BackupInvalidError(`data/${t}.json record ${i}: ${issue(v.error)}`);
       return r as Record<string, unknown>;
     });
   }
-  const photos: Parsed['photos'] = new Map();
+  for (const t of DATA_TABLES) {
+    const list = (rows[t] ?? local[t])!;
+    if (list.length !== (manifest.counts[t] ?? -1)) throw new BackupInvalidError(`data/${t}.json has ${list.length} records but the manifest says ${manifest.counts[t] ?? 'nothing'}.`);
+    if (new Set(list.map((r) => r.id)).size !== list.length) throw new BackupInvalidError(`data/${t}.json repeats a record id.`);
+  }
+  // Unique keys (as enforced by the database).
+  const uniq = (t: string, keyOf: (r: Row) => string) => {
+    const seen = new Set<string>();
+    for (const r of rows[t]!) {
+      const k = keyOf(r);
+      if (seen.has(k)) throw new BackupInvalidError(`data/${t}.json has two records with the same key.`);
+      seen.add(k);
+    }
+  };
+  uniq('programs', (r) => String(r.key));
+  uniq('exercises', (r) => `${r.program_id}|${r.key}`);
+  uniq('program_versions', (r) => `${r.program_id}|${r.content_sha256}`);
+  const programKeyById = new Map(rows.programs!.map((r) => [r.id, r.key as string]));
+  for (const t of ENTITY_TABLES) {
+    for (const r of rows[t]!) {
+      const why = await checkRowSemantics(t, r, programKeyById);
+      if (why) throw new BackupInvalidError(`data/${t}.json record ${r.id}: ${why}.`);
+    }
+  }
+  // Photos: every live photo has bytes, or is explicitly listed as omitted; bytes match their record.
+  const photos: ParsedBackup['photos'] = new Map();
+  if (new Set(manifest.photos.map((p) => p.id)).size !== manifest.photos.length) throw new BackupInvalidError('the manifest lists a photo twice.');
+  const omittedPhotos = new Set(manifest.omitted.filter((o) => o.kind === 'photo').map((o) => o.id));
   for (const p of manifest.photos) {
     const b = files.get(p.path);
     if (!b) throw new BackupInvalidError(`photo "${p.path}" is missing.`);
     if ((await sha256Hex(b)) !== p.sha256) throw new BackupInvalidError(`photo "${p.path}" does not match its checksum.`);
-    if (!imageMatches(p.media_type, b)) throw new BackupInvalidError(`photo "${p.path}" is not a real ${p.media_type} image.`);
+    // A signature (magic number) check: the bytes start like the declared format. Images are not decoded.
+    if (!imageMatches(p.media_type, b)) throw new BackupInvalidError(`photo "${p.path}" does not have a valid ${p.media_type} signature.`);
     const meta = rows.photo_meta!.find((x) => x.id === p.id);
-    if (!meta || meta.sha256 !== p.sha256 || meta.media_type !== p.media_type) throw new BackupInvalidError(`photo "${p.path}" does not match its record.`);
+    if (!meta || meta.sha256 !== p.sha256 || meta.media_type !== p.media_type || meta.bytes !== b.length) throw new BackupInvalidError(`photo "${p.path}" does not match its record.`);
     photos.set(p.id, { bytes: b, media_type: p.media_type, sha256: p.sha256 });
   }
-  const sources: Parsed['sources'] = new Map();
+  for (const meta of rows.photo_meta!) {
+    if (!photos.has(meta.id) && !omittedPhotos.has(meta.id) && !meta.deleted_at) throw new BackupInvalidError(`photo record ${meta.id} has no photo file and is not listed as omitted.`);
+  }
+  // Sources: every source record has its bytes (or is listed as omitted) with matching size and checksum.
+  const sources: ParsedBackup['sources'] = new Map();
+  if (new Set(manifest.sources.map((s) => s.id)).size !== manifest.sources.length) throw new BackupInvalidError('the manifest lists a source twice.');
+  const omittedSources = new Set(manifest.omitted.filter((o) => o.kind === 'source').map((o) => o.id));
+  const sourceRows = new Map(local.legacy_sources!.map((r) => [r.id as string, r as unknown as LegacySourceRow]));
   for (const s of manifest.sources) {
-    const b = files.get(s.path)!;
-    if ((await sha256Hex(b)) !== s.sha256) throw new BackupInvalidError(`source "${s.path}" does not match its checksum.`);
+    const b = files.get(s.path);
+    const row = sourceRows.get(s.id);
+    if (!b || !row) throw new BackupInvalidError(`source "${s.path}" has no file or no record.`);
+    if ((await sha256Hex(b)) !== s.sha256 || row.sha256 !== s.sha256 || row.byte_length !== b.length) throw new BackupInvalidError(`source "${s.path}" does not match its record or checksum.`);
     sources.set(s.id, b);
   }
+  for (const id of sourceRows.keys()) if (!sources.has(id) && !omittedSources.has(id)) throw new BackupInvalidError(`source record ${id} has no file and is not listed as omitted.`);
+  // Bookkeeping integrity: conflicts and history refer to things that exist.
+  const ledgerIds = new Set(local.import_ledger!.map((l) => l.id as string));
+  for (const c of local.import_conflicts!) if (!ledgerIds.has(c.import_id as string)) throw new BackupInvalidError(`conflict record ${String(c.id)} refers to an unknown import or restore.`);
   return { manifest, rows, local, photos, sources };
 }
 
-// ------------------------------------------------------------------ restore planning
+// ------------------------------------------------------------------ restore planning (F7)
 
 export type RestoreMode = 'merge' | 'replace';
-type Action = 'insert' | 'identical' | 'conflict' | 'parent-conflict' | 'skip-deleted' | 'tombstone-local' | 'keep-local-newer' | 'replace' | 'tombstone-missing' | 'skip-tombstone';
-type Step = { table: EntityTableName; id: string; action: Action; incoming: (BaseRow & Record<string, unknown>) | null; local: (BaseRow & Record<string, unknown>) | null };
+type Action =
+  | 'insert'
+  | 'insert-tombstone'
+  | 'identical'
+  | 'conflict'
+  | 'parent-conflict'
+  | 'parent-deleted'
+  | 'skip-deleted'
+  | 'undelete'
+  | 'tombstone-local'
+  | 'keep-local-newer'
+  | 'replace'
+  | 'tombstone-missing'
+  | 'keep-has-dependents'
+  | 'keep-immutable'
+  | 'keep-incomplete-backup';
+type Step = { table: EntityTableName; id: string; action: Action; incoming: Row | null; local: Row | null };
+export type PlanOptions = { mode: RestoreMode; restoreDeleted: boolean };
 
 const business = (row: Record<string, unknown>) => {
   const out: Record<string, unknown> = {};
@@ -241,47 +312,104 @@ const business = (row: Record<string, unknown>) => {
   return out;
 };
 const same = (a: Record<string, unknown>, b: Record<string, unknown>) => canonicalJson(business(a)) === canonicalJson(business(b));
+const IMMUTABLE_TABLES: EntityTableName[] = ['program_versions', 'skill_stage_log'];
 const IMMUTABLE_FIELDS: Partial<Record<EntityTableName, string[]>> = { sessions: ['prescription_snapshot', 'program_version_id', 'local_date'], exercises: ['key', 'program_id'], programs: ['key'] };
 const PARENTS_FIRST: EntityTableName[] = ['programs', 'exercises', 'program_versions', 'skill_stage_log', 'sessions', 'session_exercises', 'sets', 'activities', 'mobility_completions', 'meal_logs', 'checkins', 'recovery_metrics', 'bodyweights', 'photo_meta', 'profile', 'preferences'];
+const relsOf = (t: EntityTableName) => (PARENTS[t] ?? []) as { field: string; table: EntityTableName; nullable?: boolean }[];
 
-async function planRestore(repo: Repository, p: Parsed, mode: RestoreMode): Promise<Step[]> {
+async function planRestore(repo: Repository, p: ParsedBackup, opts: PlanOptions): Promise<Step[]> {
   const steps: Step[] = [];
+  /** Final state of each record after this restore. */
+  const state = new Map<string, 'live' | 'deleted'>();
+  /** Incoming records that are quarantined: their incoming children are quarantined with them (A17). */
   const blocked = new Set<string>();
+  const localRows = new Map<EntityTableName, Map<string, Row>>();
+  for (const t of PARENTS_FIRST) localRows.set(t, new Map(((await repo.db.table(t).toArray()) as Row[]).map((r) => [r.id, r])));
+  const stateOf = (table: EntityTableName, id: string): 'live' | 'deleted' | 'missing' => {
+    const known = state.get(id);
+    if (known) return known;
+    const local = localRows.get(table)!.get(id);
+    return !local ? 'missing' : local.deleted_at ? 'deleted' : 'live';
+  };
+  const FINAL: Record<Action, 'live' | 'deleted' | 'local'> = {
+    insert: 'live',
+    undelete: 'live',
+    replace: 'live',
+    'keep-local-newer': 'live',
+    'keep-has-dependents': 'live',
+    'insert-tombstone': 'deleted',
+    'tombstone-local': 'deleted',
+    'tombstone-missing': 'deleted',
+    'skip-deleted': 'deleted',
+    'parent-deleted': 'deleted',
+    'parent-conflict': 'deleted', // not written here; quarantined
+    conflict: 'local', // the active local record stays as it is
+    identical: 'local',
+    'keep-immutable': 'local',
+    'keep-incomplete-backup': 'local',
+  };
+
+  // Phase 1 — incoming records, parents first.
   for (const t of PARENTS_FIRST) {
-    const incomingIds = new Set<string>();
     for (const b of p.rows[t]!) {
-      incomingIds.add(b.id);
-      const local = ((await repo.db.table(t).get(b.id)) ?? null) as (BaseRow & Record<string, unknown>) | null;
-      const parentBlocked = (PARENTS[t] ?? []).some((rel) => blocked.has(b[rel.field] as string));
+      const local = localRows.get(t)!.get(b.id) ?? null;
+      const refs = relsOf(t).filter((rel) => b[rel.field] !== null && b[rel.field] !== undefined);
+      const parentBlocked = refs.some((rel) => blocked.has(b[rel.field] as string));
+      const parentDead = refs.some((rel) => stateOf(rel.table, b[rel.field] as string) !== 'live');
       let action: Action;
-      if (!local) action = b.deleted_at ? 'skip-tombstone' : parentBlocked ? 'parent-conflict' : 'insert';
-      else if (local.deleted_at && !b.deleted_at) action = mode === 'replace' && !parentBlocked ? 'replace' : 'skip-deleted';
-      else if (!local.deleted_at && b.deleted_at) action = mode === 'replace' ? 'replace' : local.updated_at > b.deleted_at ? 'keep-local-newer' : 'tombstone-local';
+      if (!local) action = b.deleted_at ? 'insert-tombstone' : parentBlocked ? 'parent-conflict' : parentDead ? 'parent-deleted' : 'insert';
+      else if (local.deleted_at && !b.deleted_at) action = opts.restoreDeleted && !parentBlocked && !parentDead && !IMMUTABLE_TABLES.includes(t) ? (same(local, b) ? 'undelete' : 'conflict') : 'skip-deleted';
+      else if (local.deleted_at && b.deleted_at) action = 'identical';
+      else if (!local.deleted_at && b.deleted_at) action = opts.mode === 'replace' || local.updated_at <= b.deleted_at ? 'tombstone-local' : 'keep-local-newer';
       else if (same(local, b)) action = 'identical';
       else {
-        const immutableDiff = t === 'program_versions' || t === 'skill_stage_log' || (IMMUTABLE_FIELDS[t] ?? []).some((f) => canonicalJson(local[f] ?? null) !== canonicalJson(b[f] ?? null));
-        action = mode === 'replace' && !immutableDiff ? 'replace' : 'conflict';
+        const immutableDiff = IMMUTABLE_TABLES.includes(t) || (IMMUTABLE_FIELDS[t] ?? []).some((f) => canonicalJson(local[f] ?? null) !== canonicalJson(b[f] ?? null));
+        action = opts.mode === 'replace' && !immutableDiff && !parentBlocked && !parentDead ? 'replace' : 'conflict';
       }
-      if (action === 'conflict' || action === 'parent-conflict') blocked.add(b.id);
+      if (action === 'tombstone-local' && IMMUTABLE_TABLES.includes(t)) action = 'keep-immutable';
       steps.push({ table: t, id: b.id, action, incoming: b, local });
+      const final = FINAL[action];
+      if (final !== 'local') state.set(b.id, final);
+      if (action === 'conflict' || action === 'parent-conflict') blocked.add(b.id);
     }
-    if (mode === 'replace') {
-      for (const local of (await repo.db.table(t).toArray()) as (BaseRow & Record<string, unknown>)[]) {
-        if (!incomingIds.has(local.id) && !local.deleted_at) steps.push({ table: t, id: local.id, action: 'tombstone-missing', incoming: null, local });
+  }
+  // A tombstone-local is only possible if no live record will still depend on it (checked below).
+  // Phase 2 — local records the backup doesn't have (Replace), and dependency checks, children first.
+  const liveChild = (table: EntityTableName, id: string) => {
+    for (const [child, rels] of Object.entries(PARENTS) as [EntityTableName, { field: string; table: EntityTableName }[]][]) {
+      for (const rel of rels) {
+        if (rel.table !== table) continue;
+        for (const r of localRows.get(child)!.values()) if (r[rel.field] === id && stateOf(child, r.id) === 'live') return true;
+        for (const r of p.rows[child]!) if (r[rel.field] === id && stateOf(child, r.id) === 'live') return true;
+      }
+    }
+    return false;
+  };
+  const incomplete = p.manifest.incomplete !== false;
+  for (const t of [...PARENTS_FIRST].reverse()) {
+    const incomingIds = new Set(p.rows[t]!.map((r) => r.id));
+    if (opts.mode === 'replace') {
+      for (const local of localRows.get(t)!.values()) {
+        if (incomingIds.has(local.id) || local.deleted_at) continue;
+        const action: Action = IMMUTABLE_TABLES.includes(t) ? 'keep-immutable' : incomplete ? 'keep-incomplete-backup' : liveChild(t, local.id) ? 'keep-has-dependents' : 'tombstone-missing';
+        steps.push({ table: t, id: local.id, action, incoming: null, local });
+        if (action === 'tombstone-missing') state.set(local.id, 'deleted');
+      }
+    }
+    for (const s of steps) {
+      if (s.table === t && s.action === 'tombstone-local' && liveChild(t, s.id)) {
+        s.action = 'keep-has-dependents';
+        state.set(s.id, 'live');
       }
     }
   }
   return steps;
 }
 
-/**
- * Bring a row to a target content and deletion state with revisioned writes. When only the deletion
- * state differs (always the case for immutable program versions and skill history), the row is
- * undeleted or tombstoned instead of rewritten.
- */
-async function applyTarget(repo: Repository, table: EntityTableName, local: BaseRow & Record<string, unknown>, target: Record<string, unknown>, targetDeleted: string | null, reason: string, extra: Record<string, unknown> = {}) {
+/** Bring a row to a target content and deletion state with revisioned writes (immutable rows: state only). */
+async function applyTarget(repo: Repository, table: EntityTableName, local: Row, target: Record<string, unknown>, targetDeleted: string | null, reason: string, extra: Record<string, unknown> = {}) {
   const ops = repo.internal;
-  if (same(local, target)) {
+  if (same(local, target) || IMMUTABLE_TABLES.includes(table)) {
     if (local.deleted_at && !targetDeleted) return ops.restore(table, local.id, local.revision, {}, reason);
     if (!local.deleted_at && targetDeleted) return ops.tombstone(table, local.id, local.revision, reason);
     return local;
@@ -295,20 +423,27 @@ export type RestorePreview = {
   readonly backupProfileId: string;
   readonly crossProfile: boolean;
   readonly mode: RestoreMode;
+  readonly restoreDeleted: boolean;
   readonly changeCounter: number;
   readonly exportedAt: string;
   readonly incomplete: Manifest['incomplete'];
+  readonly omitted: Manifest['omitted'];
   readonly counts: Readonly<Record<string, Readonly<Partial<Record<Action, number>>>>>;
+  /** Records deleted here that this backup has; restored only if the owner opts in. */
+  readonly deletedHereInBackup: number;
   readonly photos: number;
   readonly bytes: number;
 };
 const issued = new WeakMap<object, { profileId: string; dbName: string; bytes: Uint8Array; limits: ArchiveLimits }>();
 
 /** Validate and describe a restore (read-only). Throws BackupInvalidError/ArchiveRejectedError if unsafe. */
-export async function previewRestore(repo: Repository, bytes: Uint8Array, mode: RestoreMode = 'merge', limits: ArchiveLimits = DEFAULT_LIMITS): Promise<RestorePreview> {
+export async function previewRestore(repo: Repository, bytes: Uint8Array, mode: RestoreMode = 'merge', opts: { restoreDeleted?: boolean; limits?: ArchiveLimits } = {}): Promise<RestorePreview> {
+  const limits = opts.limits ?? SUPPORTED_ARCHIVE_LIMITS;
+  if (bytes.length > limits.maxArchiveBytes) throw new TooLargeError('This backup file', bytes.length, limits.maxArchiveBytes, 'This app cannot restore it safely. Use the original device, or a smaller backup.');
   const parsed = await parseBackup(bytes, limits);
-  // References must resolve within the backup or this database (A20).
+  const restoreDeleted = !!opts.restoreDeleted;
   const result = await repo.db.transaction('r', repo.db.tables, async () => {
+    // References must resolve within the backup or this database (A20).
     for (const [child, rels] of Object.entries(PARENTS) as [EntityTableName, { field: string; table: EntityTableName; nullable?: boolean }[]][]) {
       for (const r of parsed.rows[child]!) {
         for (const rel of rels) {
@@ -320,10 +455,11 @@ export async function previewRestore(repo: Repository, bytes: Uint8Array, mode: 
         }
       }
     }
-    const steps = await planRestore(repo, parsed, mode);
+    const steps = await planRestore(repo, parsed, { mode, restoreDeleted });
     const counts: Record<string, Partial<Record<Action, number>>> = {};
     for (const s of steps) (counts[s.table] ??= {})[s.action] = (counts[s.table]![s.action] ?? 0) + 1;
-    return { counts, changeCounter: await repo.changeCounter() };
+    const deletedHere = restoreDeleted ? steps.filter((s) => s.action === 'undelete').length : steps.filter((s) => s.action === 'skip-deleted').length;
+    return { counts, deletedHere, changeCounter: await repo.changeCounter() };
   });
   const preview: RestorePreview = {
     ok: true,
@@ -331,10 +467,13 @@ export async function previewRestore(repo: Repository, bytes: Uint8Array, mode: 
     backupProfileId: parsed.manifest.profile_id,
     crossProfile: parsed.manifest.profile_id !== repo.profileId,
     mode,
+    restoreDeleted,
     changeCounter: result.changeCounter,
     exportedAt: parsed.manifest.exported_at,
     incomplete: parsed.manifest.incomplete,
+    omitted: parsed.manifest.omitted,
     counts: result.counts,
+    deletedHereInBackup: result.deletedHere,
     photos: parsed.photos.size,
     bytes: bytes.length,
   };
@@ -355,6 +494,8 @@ export type RestoreOptions = {
   typedConfirmation?: string;
   /** A backup from another profile requires explicit review (A24). */
   acceptOtherProfile?: boolean;
+  /** An incomplete backup requires explicit acknowledgement (F12). */
+  acceptIncomplete?: boolean;
   /** The owner downloaded the safety copy because it could not be kept on this device. */
   snapshotDownloaded?: boolean;
   /** For tests: storage estimate (defaults to navigator.storage.estimate when available). */
@@ -369,8 +510,10 @@ export async function confirmRestore(repo: Repository, preview: RestorePreview, 
   if (origin.profileId !== repo.profileId || origin.dbName !== repo.db.name) throw new ProfileMismatchError('This restore preview', repo.profileId);
   if (preview.mode === 'replace' && opts.typedConfirmation !== 'REPLACE') throw new ImmutableError('Replace needs the typed confirmation "REPLACE".');
   if (preview.crossProfile && !opts.acceptOtherProfile) throw new ProfileMismatchError('This backup (made by another profile; review and accept it explicitly)', repo.profileId);
+  if (preview.incomplete && !opts.acceptIncomplete) throw new ImmutableError('This backup is incomplete. Review what it is missing and accept it explicitly before restoring.');
   const parsed = await parseBackup(origin.bytes, origin.limits); // re-validated outside the transaction
-  // Safety copy of the current state (A22): kept on this device, or downloaded by the owner.
+  // Safety copy of the current state (A22): kept on this device, or downloaded by the owner. If even the
+  // current data is too large to back up, the restore is refused before anything changes (F11).
   const snap = await exportBackup(repo);
   const est = await (opts.estimate ?? (() => navigator.storage?.estimate?.() ?? Promise.resolve(undefined)))();
   const room = est?.quota !== undefined && est.usage !== undefined ? est.quota - est.usage : Number.POSITIVE_INFINITY;
@@ -386,29 +529,34 @@ export async function confirmRestore(repo: Repository, preview: RestorePreview, 
   const prov = { source: 'restore' as const, source_ref: `restore:${restoreId}` };
   return ops.write(async () => {
     if ((await repo.changeCounter()) !== preview.changeCounter || (await repo.changeCounter()) !== snap.manifest.change_counter) throw new StalePreviewError();
-    const steps = await planRestore(repo, parsed, preview.mode);
+    const steps = await planRestore(repo, parsed, { mode: preview.mode, restoreDeleted: preview.restoreDeleted });
     const touched: { table: EntityTableName; id: string; before: number | null; after: number }[] = [];
     const restoredFrom = (b: BaseRow) => ({ profile_id: b.profile_id, source: b.source, source_ref: b.source_ref, revision: b.revision, created_at: b.created_at });
     if (snapshotId) {
       const chunks = await putChunks(repo.db, `snapshot:${snapshotId}`, snap.bytes);
       await repo.db.restore_snapshots.add({ id: snapshotId, kind: 'pre-restore', restore_id: restoreId, created_at: now, sha256: snapSha256, byte_length: snap.bytes.length, chunks });
     }
-    for (const s of steps) {
+    const addBlob = async (b: Row) => {
+      if (parsed.photos.has(b.id) && !(await repo.db.photo_blobs.get(b.id))) await repo.db.photo_blobs.add({ id: b.id, ...parsed.photos.get(b.id)! });
+    };
+    // Parents first for inserts and revivals; children first for deletions.
+    const order = (s: Step) => PARENTS_FIRST.indexOf(s.table) * (s.action === 'tombstone-missing' || s.action === 'tombstone-local' ? -1 : 1);
+    for (const s of [...steps].sort((a, b) => order(a) - order(b))) {
       ops.step(`restore:${s.action}`);
       const b = s.incoming;
       if (s.action === 'insert' && b) {
         const row = await ops.insert(s.table, { id: b.id, ...business(b), restored_from: restoredFrom(b) } as never, prov);
         touched.push({ table: s.table, id: s.id, before: null, after: row.revision });
-        if (s.table === 'photo_meta' && parsed.photos.has(b.id) && !(await repo.db.photo_blobs.get(b.id))) await repo.db.photo_blobs.add({ id: b.id, ...parsed.photos.get(b.id)! });
-      } else if ((s.action === 'replace' || s.action === 'tombstone-local') && s.local) {
-        const row =
-          s.action === 'tombstone-local'
-            ? await ops.tombstone(s.table, s.id, s.local.revision, `restore ${restoreId}`)
-            : await applyTarget(repo, s.table, s.local, b!, b!.deleted_at, `restore ${restoreId} (replace)`, { restored_from: restoredFrom(b!) });
+        if (s.table === 'photo_meta') await addBlob(b);
+      } else if (s.action === 'insert-tombstone' && b) {
+        await ops.insertTombstone(s.table, { id: b.id, ...business(b), restored_from: restoredFrom(b) }, b.deleted_at!, prov);
+      } else if ((s.action === 'replace' || s.action === 'undelete') && s.local && b) {
+        const row = await applyTarget(repo, s.table, s.local, b, null, `restore ${restoreId} (${s.action})`, { restored_from: restoredFrom(b) });
         touched.push({ table: s.table, id: s.id, before: s.local.revision, after: row.revision });
-        if (s.table === 'photo_meta' && b && parsed.photos.has(b.id) && !(await repo.db.photo_blobs.get(b.id))) await repo.db.photo_blobs.add({ id: b.id, ...parsed.photos.get(b.id)! });
-      } else if (s.action === 'tombstone-missing' && s.local) {
-        const row = await ops.tombstone(s.table, s.id, s.local.revision, `restore ${restoreId} (replace: not in backup)`);
+        if (s.table === 'photo_meta') await addBlob(b);
+      } else if ((s.action === 'tombstone-local' || s.action === 'tombstone-missing') && s.local) {
+        if ((await ops.liveChildren(s.table, s.id)).length) continue; // never orphan (re-checked at write time)
+        const row = await ops.tombstone(s.table, s.id, s.local.revision, `restore ${restoreId} (${s.action})`);
         touched.push({ table: s.table, id: s.id, before: s.local.revision, after: row.revision });
       } else if ((s.action === 'conflict' || s.action === 'parent-conflict') && b) {
         const id = stableId(`conflict:${s.table}:${s.id}:${restoreId}`);
@@ -423,7 +571,7 @@ export async function confirmRestore(repo: Repository, preview: RestorePreview, 
       const bytes = parsed.sources.get(r.id as string);
       if (bytes && !(await repo.db.legacy_sources.get(r.id as string))) {
         const chunks = await putChunks(repo.db, `source:${r.id as string}`, bytes);
-        await repo.db.legacy_sources.add({ ...(r as LegacySourceRow), byte_length: bytes.length, chunks });
+        await repo.db.legacy_sources.add({ ...(r as unknown as LegacySourceRow), byte_length: bytes.length, chunks });
       }
     }
     const counts = preview.counts;
@@ -436,42 +584,46 @@ export async function confirmRestore(repo: Repository, preview: RestorePreview, 
       updated_at: now,
       cursor: 1,
       total_chunks: 1,
-      details: { mode: preview.mode, backup_profile_id: preview.backupProfileId, cross_profile: preview.crossProfile, snapshot_id: snapshotId, snapshot_downloaded: !keepSnapshot, touched, counts },
+      details: { mode: preview.mode, restore_deleted: preview.restoreDeleted, backup_profile_id: preview.backupProfileId, cross_profile: preview.crossProfile, incomplete: preview.incomplete !== false, snapshot_id: snapshotId, snapshot_downloaded: !keepSnapshot, touched, counts },
     } satisfies LedgerRow);
     await ops.bump();
     return { restoreId, snapshotId, counts };
   });
 }
 
-// ------------------------------------------------------------------ undo restore (A22)
+// ------------------------------------------------------------------ undo restore (A22, F10)
 
-export type UndoRestorePlan = { restoreId: string; revert: number; keep: { table: string; id: string; reason: string }[]; createdAfter: number; snapshotAvailable: boolean };
+export type UndoRestorePlan = { restoreId: string; revert: number; keep: { table: string; id: string; reason: string }[]; createdAfter: number; snapshotAvailable: boolean; changeCounter: number };
+type Touched = { table: EntityTableName; id: string; before: number | null; after: number };
 
 export async function planUndoRestore(repo: Repository, restoreId: string): Promise<UndoRestorePlan> {
-  const ledger = await repo.db.import_ledger.get(restoreId);
-  if (!ledger || ledger.kind !== 'restore') throw new NotFoundError(`Restore ${restoreId} not found`);
-  if (ledger.status !== 'complete') throw new ImmutableError(`Restore ${restoreId} is ${ledger.status}`);
-  const touched = ledger.details.touched as { table: EntityTableName; id: string; before: number | null; after: number }[];
-  let revert = 0;
-  const keep: UndoRestorePlan['keep'] = [];
-  for (const t of touched) {
-    const cur = (await repo.db.table(t.table).get(t.id)) as BaseRow | undefined;
-    if (cur && cur.revision === t.after) revert++;
-    else keep.push({ table: t.table, id: t.id, reason: 'changed after the restore' });
-  }
-  let createdAfter = 0;
-  for (const t of ENTITY_TABLES) createdAfter += ((await repo.db.table(t).toArray()) as BaseRow[]).filter((r) => r.created_at > ledger.created_at && r.source_ref !== `restore:${restoreId}`).length;
-  const snapshotAvailable = !!ledger.details.snapshot_id && !!(await repo.db.restore_snapshots.get(ledger.details.snapshot_id as string));
-  return { restoreId, revert, keep, createdAfter, snapshotAvailable };
+  return repo.db.transaction('r', repo.db.tables, async () => {
+    const ledger = await repo.db.import_ledger.get(restoreId);
+    if (!ledger || ledger.kind !== 'restore') throw new NotFoundError(`Restore ${restoreId} not found`);
+    if (ledger.status !== 'complete') throw new ImmutableError(`Restore ${restoreId} is ${ledger.status}`);
+    const touched = ledger.details.touched as Touched[];
+    let revert = 0;
+    const keep: UndoRestorePlan['keep'] = [];
+    for (const t of touched) {
+      const cur = (await repo.db.table(t.table).get(t.id)) as BaseRow | undefined;
+      if (cur && cur.revision === t.after) revert++;
+      else keep.push({ table: t.table, id: t.id, reason: 'changed after the restore' });
+    }
+    let createdAfter = 0;
+    for (const t of ENTITY_TABLES) createdAfter += ((await repo.db.table(t).toArray()) as BaseRow[]).filter((r) => r.created_at > ledger.created_at && r.source_ref !== `restore:${restoreId}`).length;
+    const snapshotAvailable = !!ledger.details.snapshot_id && !!(await repo.db.restore_snapshots.get(ledger.details.snapshot_id as string));
+    return { restoreId, revert, keep, createdAfter, snapshotAvailable, changeCounter: await repo.changeCounter() };
+  });
 }
 
 /**
- * Undo a restore without discarding later work: rows the restore touched return to their pre-restore
- * state only if nothing changed them since; rows created or changed afterwards are kept. A "redo"
- * snapshot of the current state is stored first.
+ * Undo a restore without discarding later work. Every touched row is re-checked at execution time: rows
+ * changed since the restore are kept, and no row is deleted while a live record depends on it. A stale
+ * preview (data changed after it was shown) is refused. A "redo" copy of the current state is stored first.
  */
-export async function undoRestore(repo: Repository, restoreId: string, opts: { snapshotBytes?: Uint8Array } = {}): Promise<UndoRestorePlan & { redoSnapshotId: string }> {
+export async function undoRestore(repo: Repository, restoreId: string, opts: { snapshotBytes?: Uint8Array; expectedCounter?: number } = {}): Promise<UndoRestorePlan & { redoSnapshotId: string; reverted: number; kept: number }> {
   const plan = await planUndoRestore(repo, restoreId);
+  if (opts.expectedCounter !== undefined && plan.changeCounter !== opts.expectedCounter) throw new StalePreviewError();
   const ledger = (await repo.db.import_ledger.get(restoreId))!;
   const snapRow = ledger.details.snapshot_id ? await repo.db.restore_snapshots.get(ledger.details.snapshot_id as string) : undefined;
   const snapBytes = snapRow ? await snapshotBytes(repo, snapRow.id) : opts.snapshotBytes;
@@ -481,22 +633,38 @@ export async function undoRestore(repo: Repository, restoreId: string, opts: { s
   const redoSha = await sha256Hex(redo.bytes);
   const ops = repo.internal;
   const redoSnapshotId = stableId(`redo:${restoreId}:${ops.now()}`);
+  let reverted = 0;
+  let kept = 0;
   await ops.write(async () => {
+    if (opts.expectedCounter !== undefined && (await repo.changeCounter()) !== opts.expectedCounter) throw new StalePreviewError();
+    const current = await repo.db.import_ledger.get(restoreId);
+    if (current?.status !== 'complete') throw new ImmutableError(`Restore ${restoreId} is ${current?.status ?? 'missing'}`);
     const chunks = await putChunks(repo.db, `snapshot:${redoSnapshotId}`, redo.bytes);
     await repo.db.restore_snapshots.add({ id: redoSnapshotId, kind: 'pre-undo', restore_id: restoreId, created_at: ops.now(), sha256: redoSha, byte_length: redo.bytes.length, chunks });
-    const touched = ledger.details.touched as { table: EntityTableName; id: string; before: number | null; after: number }[];
-    for (const t of [...touched].reverse()) {
-      const cur = (await repo.db.table(t.table).get(t.id)) as BaseRow | undefined;
-      if (!cur || cur.revision !== t.after) continue; // changed after the restore: kept (A22)
+    const touched = ledger.details.touched as Touched[];
+    // Children first, so a parent is only deleted once its own restored children are gone.
+    const order = [...touched].sort((a, b) => PARENTS_FIRST.indexOf(b.table) - PARENTS_FIRST.indexOf(a.table));
+    for (const t of order) {
+      const cur = (await repo.db.table(t.table).get(t.id)) as Row | undefined;
+      if (!cur || cur.revision !== t.after) {
+        kept++;
+        continue; // changed after the restore: kept (A22)
+      }
       const prior = before.rows[t.table]!.find((r) => r.id === t.id);
+      const goesAway = !prior || !!prior.deleted_at;
+      if (goesAway && !cur.deleted_at && (await ops.liveChildren(t.table, t.id)).length) {
+        kept++;
+        continue; // a live record depends on it: kept (no orphans)
+      }
       if (!prior) await ops.tombstone(t.table, t.id, cur.revision, `undo restore ${restoreId}`);
-      else await applyTarget(repo, t.table, cur as BaseRow & Record<string, unknown>, prior, prior.deleted_at, `undo restore ${restoreId}`, prior.restored_from !== undefined ? { restored_from: prior.restored_from } : {});
+      else await applyTarget(repo, t.table, cur, prior, prior.deleted_at, `undo restore ${restoreId}`, prior.restored_from !== undefined ? { restored_from: prior.restored_from } : {});
+      reverted++;
     }
     for (const c of await repo.db.import_conflicts.where('import_id').equals(restoreId).toArray()) if (c.status === 'open') await repo.db.import_conflicts.put({ ...c, status: 'discarded-by-undo' });
-    await repo.db.import_ledger.put({ ...ledger, status: 'undone', updated_at: ops.now(), details: { ...ledger.details, redo_snapshot_id: redoSnapshotId } });
+    await repo.db.import_ledger.put({ ...ledger, status: 'undone', updated_at: ops.now(), details: { ...ledger.details, redo_snapshot_id: redoSnapshotId, undo: { reverted, kept } } });
     await ops.bump();
   });
-  return { ...plan, redoSnapshotId };
+  return { ...plan, redoSnapshotId, reverted, kept };
 }
 
 /** Bytes of a stored safety copy (to download, or to restore as "redo"). */

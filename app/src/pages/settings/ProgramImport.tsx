@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { ImmutableError, PreviewIntegrityError, ProfileMismatchError, StalePreviewError, StorageFullError } from '../../data/errors';
 import { confirmProgramImport, previewProgramImport, type ValidPreview } from '../../data/programImport';
+import { SUPPORTED, checkFileSize } from '../../domain/backup/limits';
 import { Card, Eyebrow } from '../../ui/primitives';
 import { OPEN_ERRORS, getRepo, onClosedByOtherTab } from './dataAccess';
 
@@ -44,6 +45,7 @@ export default function ProgramImport() {
     setRestoreProgram(false);
     setPhase({ kind: 'busy', message: 'Checking the file…' });
     try {
+      checkFileSize(file, SUPPORTED.maxSmallFileBytes, 'The program file', 'Check that you chose the right file.'); // before reading (F11)
       const preview = await previewProgramImport(await repo(), await file.text());
       setPhase(preview.ok ? { kind: 'preview', preview, fileName: file.name } : { kind: 'invalid', issues: preview.issues, fileName: file.name });
     } catch (e) {

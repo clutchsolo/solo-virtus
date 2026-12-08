@@ -14,6 +14,7 @@ import {
   type UndoRestorePlan,
 } from '../../data/backup';
 import type { LedgerRow } from '../../data/db';
+import { SUPPORTED, checkFileSize } from '../../domain/backup/limits';
 import { Card, Eyebrow } from '../../ui/primitives';
 import { download, getRepo, readFile, ui } from './dataAccess';
 
@@ -31,23 +32,30 @@ type State =
 
 const ACTION: Record<string, string> = {
   insert: 'added',
+  'insert-tombstone': 'deleted in the backup (deletion remembered)',
   identical: 'already here',
   conflict: 'differ (kept aside)',
   'parent-conflict': 'kept aside with their parent',
-  'skip-deleted': 'deleted here (not restored)',
-  'skip-tombstone': 'deleted in the backup',
+  'parent-deleted': 'not added (their parent is deleted here)',
+  'skip-deleted': 'deleted here (stay deleted)',
+  undelete: 'deleted here, restored from the backup',
   'tombstone-local': 'deleted (as in the backup)',
   'keep-local-newer': 'kept (changed here after the backup)',
   replace: 'replaced by the backup version',
   'tombstone-missing': 'removed (not in the backup)',
+  'keep-has-dependents': 'kept (other records still use them)',
+  'keep-immutable': 'kept (program versions and history are never removed)',
+  'keep-incomplete-backup': 'kept (the backup is incomplete, so nothing is removed)',
 };
 
 export default function BackupRestore() {
-  const ids = { file: useId(), mode: useId(), typed: useId(), accept: useId(), downloaded: useId() };
+  const ids = { file: useId(), mode: useId(), typed: useId(), accept: useId(), downloaded: useId(), deleted: useId(), incomplete: useId() };
   const [state, setState] = useState<State>({ kind: 'idle' });
   const [mode, setMode] = useState<RestoreMode>('merge');
   const [typed, setTyped] = useState('');
   const [acceptOther, setAcceptOther] = useState(false);
+  const [restoreDeleted, setRestoreDeleted] = useState(false);
+  const [acceptIncomplete, setAcceptIncomplete] = useState(false);
   const [downloaded, setDownloaded] = useState(false);
   const [restores, setRestores] = useState<LedgerRow[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -93,23 +101,28 @@ export default function BackupRestore() {
     if (!f) return setState({ kind: 'error', message: 'Choose a backup file first.' });
     setTyped('');
     setAcceptOther(false);
+    setAcceptIncomplete(false);
     setDownloaded(false);
-    await run('Checking the backup…', async () => ({ kind: 'restore-preview', preview: await previewRestore(await getRepo(), await readFile(f), mode) }));
+    await run('Checking the backup…', async () => {
+      // Size is checked before the file is read into memory (F11).
+      checkFileSize(f, SUPPORTED.maxBackupBytes, 'The backup file', 'It cannot be restored safely in this app.');
+      return { kind: 'restore-preview', preview: await previewRestore(await getRepo(), await readFile(f), mode, { restoreDeleted }) };
+    });
   }
   const onRestore = (p: RestorePreview, snapshotDownloaded = false) =>
     run('Restoring…', async () => {
-      const r = await confirmRestore(await getRepo(), p, { typedConfirmation: typed, acceptOtherProfile: acceptOther, snapshotDownloaded });
+      const r = await confirmRestore(await getRepo(), p, { typedConfirmation: typed, acceptOtherProfile: acceptOther, acceptIncomplete, snapshotDownloaded });
       return { kind: 'done', message: `Restore complete (${p.mode === 'replace' ? 'replace' : 'merge'}). ${r.snapshotId ? 'A safety copy of the previous data is kept on this device for undo.' : 'Use your downloaded safety copy if you need to undo.'}` };
     });
   const onUndoPreview = (id: string) => run('Checking what undo would change…', async () => ({ kind: 'undo-preview', plan: await planUndoRestore(await getRepo(), id) }));
-  const onUndo = (id: string) =>
+  const onUndo = (plan: UndoRestorePlan) =>
     run('Undoing the restore…', async () => {
-      const r = await undoRestore(await getRepo(), id);
-      return { kind: 'done', message: `Restore undone: ${r.revert} records returned to how they were; ${r.keep.length} changed afterwards and ${r.createdAfter} created afterwards were kept. A copy of the data before undo is kept for redo.` };
+      const r = await undoRestore(await getRepo(), plan.restoreId, { expectedCounter: plan.changeCounter });
+      return { kind: 'done', message: `Restore undone: ${r.reverted} records returned to how they were; ${r.kept} were kept because they changed afterwards or other records use them. A copy of the data before undo is kept for redo.` };
     });
 
   const p = state.kind === 'restore-preview' ? state.preview : null;
-  const canRestore = !!p && (p.mode !== 'replace' || typed === 'REPLACE') && (!p.crossProfile || acceptOther);
+  const canRestore = !!p && (p.mode !== 'replace' || typed === 'REPLACE') && (!p.crossProfile || acceptOther) && (!p.incomplete || acceptIncomplete);
 
   return (
     <Card>
@@ -141,6 +154,13 @@ export default function BackupRestore() {
             ))}
           </div>
         </fieldset>
+        <div className="flex min-h-11 items-center gap-3">
+          <input id={ids.deleted} type="checkbox" checked={restoreDeleted} onChange={(e) => setRestoreDeleted(e.target.checked)} className="size-5 accent-bronze" />
+          <label htmlFor={ids.deleted} className="text-sm text-marble">
+            Also bring back records I deleted on this device (off by default)
+          </label>
+        </div>
+        <p className={ui.note}>Backups are limited to {SUPPORTED.maxBackupBytes / 1024 / 1024} MB.</p>
         <button type="button" className={ui.secondary} onClick={() => void onPreviewRestore()}>
           Preview restore
         </button>
@@ -192,7 +212,24 @@ export default function BackupRestore() {
             <p className="text-sm text-marble">
               Backup from {p.exportedAt.slice(0, 10)} · {p.mode === 'replace' ? 'Replace' : 'Merge'}
             </p>
-            {p.incomplete && <p className="text-sm text-marble">This backup says it is incomplete: {p.incomplete.reasons.join('; ')}.</p>}
+            {p.deletedHereInBackup > 0 && (
+              <p className="text-sm text-marble">
+                {p.restoreDeleted
+                  ? `${p.deletedHereInBackup} records you deleted on this device will be restored from the backup (each change is kept in history).`
+                  : `${p.deletedHereInBackup} records in this backup were deleted on this device; they stay deleted.`}
+              </p>
+            )}
+            {p.incomplete && (
+              <div className="space-y-2">
+                <p className="text-sm text-marble">This backup is incomplete. It is missing: {p.incomplete.reasons.join('; ')}. Nothing on this device will be removed because of what it is missing.</p>
+                <div className="flex min-h-11 items-center gap-3">
+                  <input id={ids.incomplete} type="checkbox" checked={acceptIncomplete} onChange={(e) => setAcceptIncomplete(e.target.checked)} className="size-5 accent-bronze" />
+                  <label htmlFor={ids.incomplete} className="text-sm text-marble">
+                    I understand this backup is incomplete and want to restore what it has.
+                  </label>
+                </div>
+              </div>
+            )}
             <table className="w-full text-left text-sm">
               <caption className="sr-only">Records by type</caption>
               <thead>
@@ -231,7 +268,7 @@ export default function BackupRestore() {
             {p.mode === 'replace' && (
               <div>
                 <label htmlFor={ids.typed} className={ui.label}>
-                  Type REPLACE to confirm. Records not in the backup will be removed (kept in history).
+                  Type REPLACE to confirm. Records not in the backup will be removed (kept in history), except program versions, history and anything other records still use.
                 </label>
                 <input id={ids.typed} value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" className="mt-2 min-h-11 rounded-lg border border-line bg-obsidian px-3 text-sm text-marble" />
               </div>
@@ -265,12 +302,12 @@ export default function BackupRestore() {
         {state.kind === 'undo-preview' && (
           <section aria-label="Undo restore preview" className={ui.box}>
             <p className="text-sm text-marble">
-              Undo returns {state.plan.revert} records to how they were before the restore. {state.plan.keep.length} records changed afterwards and {state.plan.createdAfter} created afterwards
-              are kept.
+              Undo returns up to {state.plan.revert} records to how they were before the restore. {state.plan.keep.length} records changed afterwards and {state.plan.createdAfter} created
+              afterwards are kept, as is anything other records still use. If the data changes before you confirm, you will be asked to check again.
             </p>
             {!state.plan.snapshotAvailable && <p className="text-sm text-marble">The safety copy is not on this device, so undo is not available here.</p>}
             <div className="flex flex-wrap gap-3">
-              <button type="button" className={ui.primary} disabled={!state.plan.snapshotAvailable} onClick={() => void onUndo(state.plan.restoreId)}>
+              <button type="button" className={ui.primary} disabled={!state.plan.snapshotAvailable} onClick={() => void onUndo(state.plan)}>
                 Undo restore
               </button>
               <button type="button" className={ui.secondary} onClick={() => setState({ kind: 'idle' })}>
