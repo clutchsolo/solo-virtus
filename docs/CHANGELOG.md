@@ -2,6 +2,46 @@
 
 ## Unreleased
 
+### V1.2 M2b — iPhone physical acceptance (AUTH-9, PR #6)
+- **iPhone 15 / iOS 27.2.1 Safari: 15 of 15 M2b phone tests passed, owner-reported** (2026-12-09), with synthetic data only. The first download of the 42 MB fixture arrived truncated on the phone and was correctly refused; a fresh download passed.
+- **New:** `app/scripts/phone-test.mjs`, an isolated HTTPS test server (one IP, one client, GET only, auto-stop) plus a single-use, IP-limited certificate authority whose signing key is deleted at creation. Safety tests in `src/test/phoneTestHelper.test.ts`.
+- **`M2B_PHONE_TEST.md`:** iPhone method via Personal Hotspot, narrow firewall rules, size checks after download, cleanup verification, limitations.
+- **Local security:** two broad pre-existing Node.js inbound firewall rules were found and disabled (owner-approved).
+
+### V1.2 M2b — review corrections F7–F12 (AUTH-8, PR #6)
+- **F7 deletion semantics:**
+  - records deleted here are never revived by a restore unless the owner explicitly opts in (previewed, revisioned);
+  - incoming tombstones are kept;
+  - immutable versions and history are never removed;
+  - nothing is deleted under a live dependent, and no live child goes under a deleted or quarantined parent.
+- **F8 full domain validation:** strict per-table schemas; deterministic ids; program schema; references, unique keys, counts; photo, source and bookkeeping integrity. Adversarial tests with recomputed checksums.
+- **F9 concurrency:** ledger state is checked and advanced inside each write transaction. Two tabs can't double-apply, and completed or undone imports never restart. Undo is idempotent and resumable.
+- **F10 dependency-safe undo:** stale undo previews are refused; every row is re-checked at execution time; actual outcomes are recorded. The same applies to undoing a restore.
+- **F11 resource safety:**
+  - a ZIP central-directory preflight plus 16 KB-slice decompression;
+  - actual sizes must equal the declared ones;
+  - ZIP64 and encryption are refused;
+  - supported limits are checked before reading: backup ≤ 100 MB (export and restore), V1 file ≤ 50 MB, program or mapping file ≤ 5 MB.
+- **F12 incomplete backups:** damaged or unreadable photos and sources are omitted, listed and flagged (`…-INCOMPLETE.zip`). Restoring one needs explicit acceptance, and Replace from it deletes nothing.
+- **Photo scope (§2)** confirmed in DECISIONS (AUTH-8); D30 parameters are no longer proposals.
+- **New:** realistic-profile benchmark A/B/C (`e2e/profiles.spec.ts`), browser safety tests (`e2e/m2b-safety.spec.ts`), the phone test procedure (`docs/M2B_PHONE_TEST.md`), and the synthetic phone-fixture generator.
+
+### Docs — AUTH-7 scope amendment (photos and backups)
+- D29–D32:
+  - photos become a secondary, optional feature (basic upload with on-device compression and disclosure, a gallery, preservation, backup);
+  - comparison, overlays, cloud photo sync and photo reminders are deferred or removed;
+  - streaming backup becomes conditional technical debt, not an M7 requirement;
+  - realistic-dataset backup reliability and safe resource limits are required before release;
+  - no integrity, privacy, security or migration criterion is weakened.
+
+### V1.2 M2b — V1 migration, backup and restore (branch `feat/v1.2-m2b-migration-backup`, PR pending review)
+- **Schema v2:** additive stores for workouts, sets, activities, meals, check-ins, metrics, bodyweights, photos, profile, preferences, and the import/restore bookkeeping. Tested upgrade from M2a.
+- **V1 backup import:** no coercion; exact source bytes; resumable; idempotent; conflict quarantine; dependency-aware undo; conservative private aliases.
+- **ZIP backups:** fflate 0.8.3; SHA-256 manifest; original photos; "not encrypted" notice. Restore with A20 safety limits, Merge/Replace, safety copy and non-destructive undo.
+- **V1 plan() and recovery-v1 parity:** 25,200 cases, 0 differences.
+- **Settings → Data screen** completed (lazy-loaded).
+- **Tests:** 207 unit, 56 end-to-end, plus an opt-in large-backup benchmark (before AUTH-8; now 254 unit and 60 end-to-end).
+
 ### V1 test synchronization fix (AUTH-6)
 - `test_restore_normalizes_types_and_skips_invalid_dates`: a null-safe wait predicate (the only authorized change to the V1 suite). Production `index.html` is unchanged.
 

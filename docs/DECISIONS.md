@@ -189,6 +189,54 @@ M1 received **conditional approval**, pending the accessibility correction below
 - **M2b implementation** is authorized on `feat/v1.2-m2b-migration-backup`, under M2_PROPOSAL, AUTH-4 and A15–A24.
 - **Not authorized:** M2b merge, M3, Supabase, auth or sync, importing the owner's real V1 backup, deployment.
 
+## AUTH-7: Owner scope amendment — progress photography and backup optimization (owner, 2026-12-07)
+
+The owner clarified that progress photography will rarely, if ever, be used.
+
+| ID | Decision | Affects |
+|---|---|---|
+| D29 | **Photos are a secondary, optional feature.** <br>**Kept:** basic optional photo upload, a chronological gallery, preservation of existing (V1) photos, and photos in backup and restore. Photo tracking stays secondary within the Progress screen.<br>**Deferred** (not scheduled): side-by-side comparison, adjustable overlays, the framing guide, and **cloud photo synchronization** (private bucket, upload queue, photo-sync toggle).<br>**Removed:** recurring photo reminders (no monthly photo prompt). | PAGE_SPECIFICATIONS, ROADMAP, ARCHITECTURE §7 |
+| D30 | **Newly uploaded photos are compressed and size-limited on the device, with clear disclosure.** Existing and legacy photos keep their original bytes (O-5). Defaults (confirmed in AUTH-8): input files ≤ 25 MB, only JPEG/PNG/WebP/HEIC-decodable images; re-encoded to JPEG (quality ≈ 0.85), longest side ≤ 2048 px (which also removes EXIF and location data); a typical stored size of ≈ 0.3–1 MB. The disclosure before saving says: "Photos are resized and compressed on this device; the full-resolution original is not kept." | ARCHITECTURE §7, ACCEPTANCE_CRITERIA |
+| D31 | **No mandatory bounded-memory streaming backup architecture for M7.** Streaming export and restore stays **conditional technical debt**, to be reconsidered only if real usage or realistic benchmarks justify it. **Required before release instead:** safe operational resource limits, archive validation (A20), actionable error messages, and reliable backup and restore of **realistic datasets** on the owner's phone (owner-confirmed). | ROADMAP M7, ACCEPTANCE_CRITERIA |
+| D32 | **Not changed:** existing photo storage infrastructure and historical photo data are kept (nothing removed or discarded). All data-integrity, privacy, security and migration criteria stand. A7 and A8 still apply in full **if** cloud photo sync is ever reintroduced. | All |
+
+**Review findings F7–F12 (PR #6) remain applicable; F11 is revised to prioritise safe resource limits over supporting unusually large archives on mobile devices.** F7–F12 are recorded and corrected under AUTH-8 below.
+
+## AUTH-8: M2b review corrections F7–F12 (owner + ChatGPT, 2026-12-07)
+
+Authorizes a correction round on PR #6 only: no merge, no M3. D29–D32 above are unchanged.
+
+**Photo scope confirmed (§2).** The D30 parameters are confirmed and are no longer *[PROPOSED]*:
+- photos are minor and optional;
+- manual upload, a basic chronological gallery, historical preservation, backup and restore;
+- new-photo input ≤ 25 MB, saved as JPEG with the longest side ≤ 2048 px (about 0.3–1 MB is only an estimate);
+- the disclosure says the full-resolution original isn't kept;
+- historical photos keep their original bytes, and metadata is removed from newly processed images;
+- comparisons, overlays, framing guides and cloud photo sync are deferred, and reminders are removed;
+- no infrastructure is removed and no data is discarded;
+- **this does not authorize the Progress screen**;
+- streaming backup is conditional technical debt, not an M7 item (D31).
+
+| ID | Finding | Correction (implemented on PR #6) |
+|---|---|---|
+| F7 | Restore could silently bring back records deleted here (Replace) and dropped incoming tombstones | A record deleted here is **never** revived by a restore, in Merge or Replace, unless the owner ticks "bring back records I deleted", which is previewed, counted and revisioned (`undelete`). Incoming tombstones are inserted even when no local record exists (a delete op is queued for sync). Immutable program versions and append-only skill history are never rewritten or deleted (`keep-immutable`). Nothing is deleted while a live record depends on it (`keep-has-dependents`, re-checked at write time). No live child is attached to a deleted or quarantined parent (`parent-deleted`, `parent-conflict`). Undoing a restore follows the same rules. Provenance (`restored_from`) is not authority. |
+| F8 | Checksum-valid backups with invalid domain content were accepted | Strict per-table schemas (`data/backupSchemas.ts`). Every backup is checked for: ids and deterministic program/exercise/version identities; real dates and UTC timestamps; schema version; closed enums; finite numbers (no invented training ranges); typed measurement objects; program content validated with the approved program schema and canonical form; references and unique keys; photo and source metadata vs bytes; ledger, conflict and revision-history integrity; manifest counts, required files, duplicate photo and source ids; and consistency of the incomplete flag. Nothing is normalized. The image check is described as a **signature check** (file magic number), not decoding. |
+| F9 | Ledger state was read outside the write transactions | Each import step checks the ledger state (`applying`, expected cursor) and advances it **in the same transaction** as its rows. Completion and undo are transactional state changes (`undoing` blocks any resume). Two tabs can't apply a step twice, and a completed or undone import never restarts. Counters are exact; undo is idempotent and resumable after a crash. |
+| F10 | Undo could tombstone a parent under a child created after planning | Undo previews carry the data state (`changeCounter`); a stale preview is refused. Every row is re-checked when it is about to be tombstoned (revision and live dependents), so edits made during undo are kept and no parent is deleted under a live child. The actual outcome is recorded and shown. The same applies to undoing a restore. |
+| F11 | Limits didn't bound real memory use; no operational size limits | The reader preflights the ZIP central directory (no decompression) and refuses ZIP64, encryption, unknown methods, unsafe or duplicate paths, oversize declarations and ratio over 100:1. It then decompresses in 16 KB input slices (≤ about 16.5 MB per allocation), requiring actual sizes to equal declared sizes. **Supported operational limits** (`domain/backup/limits.ts`): backup ≤ 100 MB (export **and** restore, so every exported backup can be restored), V1 file ≤ 50 MB, program or mapping file ≤ 5 MB. They are checked from the file size **before reading**, and on export before the archive is built. The 1 GB format ceiling remains only a backstop. Rationale and measurements: `HANDOFF.md`. |
+| F12 | A missing source chunk aborted export; damaged files could be exported as verified | Export checks every photo and source against its checksum after the consistent read. Unreadable or damaged items are **omitted and listed** (`manifest.omitted`), the backup is marked incomplete (file name `…-INCOMPLETE.zip`) and the owner is told before saving. Restoring an incomplete backup needs explicit acceptance, and **Replace from an incomplete backup deletes nothing** (`keep-incomplete-backup`). |
+
+## AUTH-9: iPhone physical acceptance method (owner + ChatGPT, 2026-12-09)
+
+ChatGPT reviewed the AUTH-8 corrections and approved physical-phone acceptance. The owner approved the iPhone method in `M2B_PHONE_TEST.md`:
+- the computer joins the iPhone's Personal Hotspot temporarily;
+- two narrow temporary firewall rules (Node.js, Wi-Fi adapter, computer address, iPhone address; port 8080 only for the certificate handover and closed straight after, port 8443 for HTTPS);
+- the two pre-existing broad "Node.js JavaScript Runtime" inbound rules (any port, any address, Public profile) are **disabled and stay disabled**;
+- a single-use test certificate authority (7 days, one IP, signing key deleted at creation; fingerprint verified on the phone) is installed and trusted temporarily;
+- Safari downloads go to On My iPhone during the test.
+
+The owner ran administrator commands and iPhone settings personally. No public internet exposure, no private data, no paid service. The owner also approved committing the reusable helper (`app/scripts/phone-test.mjs`) and the sanitized instructions to PR #6. Merge and M3 still need explicit authorization.
+
 ## Open clarifications
 
 | ID | Question | Status |

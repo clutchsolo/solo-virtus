@@ -220,8 +220,9 @@ Offline edits sit in the outbox indefinitely. The UI shows the unsynced count. N
   - Photos are kept as Blobs in the account database only.
   - A test lists Cache Storage contents and fails if any Supabase URL is present.
 
-## 7. Private photos [PROPOSED] (A7)
-- **Capture.** Images are re-encoded through a canvas (longest side ≤ 2048 px, JPEG/WebP). This removes EXIF and GPS data and fixes orientation. Stored locally as a Blob with a SHA-256 checksum.
+## 7. Private photos [PROPOSED] (A7; scope reduced by D29–D32)
+- **Status:** photos are a secondary, optional feature. **Cloud photo sync is deferred, not scheduled.** The sync and storage rules below apply only if it is ever reintroduced. Until then, photos are local-only and included in backups. Existing photo storage and historical photos are kept (D32).
+- **Capture (D30).** New photos are re-encoded through a canvas (longest side ≤ 2048 px, JPEG ≈ 0.85; input ≤ 25 MB) with a clear disclosure that the full-resolution original is not kept. Re-encoding also removes EXIF and GPS data and fixes orientation. Stored locally with a SHA-256 checksum. Legacy V1 photos keep their original bytes (O-5).
 - **`sync_mode = local` by default.** Upload happens only when the separate photo-sync setting is on **and** the photo is marked for sync. Both are explicit owner actions.
 - **Storage.** Private bucket `progress-photos`, path `{owner_id}/{photo_id}.jpg`, owner-only storage policies, size and type limits. Display uses signed URLs with a short expiry (~5 min), fetched into a Blob.
 - **Status shown everywhere:** the gallery, the sync status and the backup manifest all distinguish *local-only*, *queued*, *synced* and *failed*.
@@ -231,17 +232,30 @@ Offline edits sit in the outbox indefinitely. The UI shows the unsynced count. N
   - `manifest.json`: format `solo-virtus-backup`, schema version, app version, export time, per-table counts, photo list with sync mode, SHA-256 per file, and an `incomplete` flag with reasons;
   - `data/<table>.json`;
   - `photos/<id>.<ext>`.
-- **Completeness.** Export waits for photo storage. If any selected photo can't be read, the archive is marked incomplete and the owner is told before saving.
+- **Completeness (F12).** After the consistent read, every photo and V1 source is checked against its SHA-256. Unreadable or damaged items are omitted and listed in `manifest.omitted`. The archive is then marked incomplete (`…-INCOMPLETE.zip`) and the owner is told before saving. Damaged bytes are never exported as verified.
 - **Consistent export (A21):** all stores, including photo blobs, are read in **one read-only transaction**, so concurrent writes in other tabs can't produce a mixed state.
 - **Archive safety (A20):** checked before any write, with configurable limits and clear errors:
   - maximum archive size, decompressed size and entry count, and per-entry compression ratio;
   - duplicate, absolute, traversal or otherwise unsafe paths;
   - malformed manifest, unsupported format or schema version;
   - missing or unexpected entries, and checksum or size mismatch;
-  - image magic bytes vs declared type;
-  - invalid rows and references.
+  - image signature (magic number) vs declared type — a signature check, not decoding;
+  - invalid rows and references: strict per-table domain validation (F8, `DATABASE_SCHEMA.md` §8).
 
-  Defaults are in `M2_PROPOSAL.md` §4.
+  **Reading (F11):** first a central-directory preflight with no decompression. It refuses ZIP64, encryption, unknown methods, multi-part archives, unsafe or duplicate paths, oversize declarations and ratio over 100:1. Then decompression in 16 KB input slices (≤ about 16.5 MB per allocation). Actual entry sizes must equal the declared ones, and local headers must match the directory.
+
+  **Limits — three different things (F11):**
+
+  | Kind | Value | Meaning |
+  |---|---|---|
+  | Format ceiling (`FORMAT_CEILING`) | 1 GB archive, 512 MB entry, 2 GB total, 20,000 entries, ratio 100:1 | Absolute backstop of the reader; never the supported size |
+  | Supported operational limits (`SUPPORTED`) | backup ≤ 100 MB (export and restore), V1 file ≤ 50 MB, program/mapping file ≤ 5 MB | What the app accepts. Checked from the file size **before reading** and on export before building; refusal changes nothing |
+  | Measured desktop performance | see `HANDOFF.md` (realistic Profiles A–C and the historical 13.5 MB / 391 MB runs) | This computer's Edge only |
+  | Phones | **[UNVERIFIED]** | Owner phone test pending (`M2B_PHONE_TEST.md`) |
+
+  Rationale: files are processed whole in memory, so the peak JS heap grows with both archive size and record count. Measured: Profile B, an 82 MB archive, peaked at about 550 MB during restore. A 100 MB limit keeps the expected peak under about 700 MB.
+  - All realistic profiles fit, but the largest (B: three years plus 50 photos at about 600 KB) uses **82%** of the limit. Its photos are counted about twice: as stored photos and base64-encoded inside the preserved V1 source.
+  - Lowering the limit would reject that realistic dataset; raising it would push phone memory further into unverified territory. It stays at 100 MB until the phone test reports otherwise.
 - **Restore:**
   1. Validate.
   2. Preview (records the database change counter; if data changes before confirmation, the preview is invalid and must be redone, A21).
@@ -249,12 +263,14 @@ Offline edits sit in the outbox indefinitely. The UI shows the unsynced count. N
   4. A pre-restore snapshot is stored or downloaded; otherwise the restore is refused.
   5. Apply in **one Dexie transaction**. On failure, nothing changes.
   - Merge conflicts are quarantined (A17).
+  - **Deletion semantics (F7):** a record deleted here is never revived unless the owner explicitly opts in (previewed, revisioned undelete). Incoming tombstones are kept even without a local record. Immutable program versions and skill history are never removed. Nothing is deleted under a live dependent, and no live child goes under a deleted or quarantined parent. Replace from an incomplete backup deletes nothing.
   - Restored rows are revisioned writes with outbox ops (A24).
   - **Cross-profile backups** need explicit review and are re-owned by the current profile.
 - **Undo restore (A22):**
   1. Preview the rows created or modified after the restore.
   2. Snapshot the current state (the redo point).
   3. Apply the pre-restore snapshot **without silently discarding later records**.
+  - **Concurrency (F9, F10):** undo and import-resume check and change their ledger state inside their write transactions. A stale undo preview is refused. Every row is re-checked at execution time (revision, live dependents), and actual outcomes are recorded.
 
   Repeated restore/undo, quota failure and interruption are tested.
 - **Legacy.** V1 JSON backups are accepted through the legacy importer (§10).

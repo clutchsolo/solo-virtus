@@ -1,5 +1,5 @@
 import type { Transaction } from 'dexie';
-import { ENTITY_TABLES, type BaseRow, type EntityTableName, type SvDb } from './db';
+import { type BaseRow, type EntityTableName, type SvDb } from './db';
 import { ConflictError, ImmutableError, NotFoundError, ProfileMismatchError, classifyStorageError } from './errors';
 import { newId } from './ids';
 
@@ -12,7 +12,7 @@ import { newId } from './ids';
 // Updates and deletes are compare-and-set on `revision`; deletes are tombstones, never hard deletes.
 
 export const SCHEMA_VERSION = 1;
-const SYSTEM_FIELDS = ['id', 'profile_id', 'owner_id', 'created_at', 'updated_at', 'revision', 'deleted_at', 'schema_version', 'source', 'source_ref'] as const;
+export const SYSTEM_FIELDS = ['id', 'profile_id', 'owner_id', 'created_at', 'updated_at', 'revision', 'deleted_at', 'schema_version', 'source', 'source_ref'] as const;
 
 /** What ordinary (public) calls may do to each table. Everything else needs a domain operation. */
 export const TABLE_RULES: Record<EntityTableName, { update: readonly string[]; remove: boolean }> = {
@@ -20,15 +20,28 @@ export const TABLE_RULES: Record<EntityTableName, { update: readonly string[]; r
   exercises: { update: ['name'], remove: true }, // key and program_id are stable
   program_versions: { update: [], remove: false }, // immutable
   skill_stage_log: { update: [], remove: false }, // append-only history
-  sessions: { update: [], remove: true }, // the prescription snapshot is frozen
+  sessions: { update: ['notes'], remove: true }, // the prescription snapshot is frozen
+  session_exercises: { update: [], remove: true }, // legacy name and mapping provenance are kept as imported
+  sets: { update: ['done'], remove: true },
+  activities: { update: [], remove: true },
+  mobility_completions: { update: [], remove: true },
+  meal_logs: { update: ['name'], remove: true },
+  checkins: { update: [], remove: true },
+  recovery_metrics: { update: [], remove: true },
+  bodyweights: { update: [], remove: true },
+  photo_meta: { update: [], remove: true }, // the photo bytes themselves are never modified
+  profile: { update: [], remove: false },
+  preferences: { update: ['values'], remove: false },
 };
 
 /** Parent references checked inside the write transaction (must exist and not be deleted). */
-const PARENTS: Partial<Record<EntityTableName, { field: string; table: EntityTableName }[]>> = {
+export const PARENTS: Partial<Record<EntityTableName, { field: string; table: EntityTableName; nullable?: boolean }[]>> = {
   exercises: [{ field: 'program_id', table: 'programs' }],
   program_versions: [{ field: 'program_id', table: 'programs' }],
-  sessions: [{ field: 'program_version_id', table: 'program_versions' }],
+  sessions: [{ field: 'program_version_id', table: 'program_versions', nullable: true }],
   skill_stage_log: [{ field: 'program_version_id', table: 'program_versions' }],
+  session_exercises: [{ field: 'session_id', table: 'sessions' }],
+  sets: [{ field: 'session_exercise_id', table: 'session_exercises' }],
 };
 
 export type Provenance = { source: BaseRow['source']; source_ref?: string | null };
@@ -102,7 +115,7 @@ export class InternalOps {
   /** One read-write transaction over every entity and bookkeeping table. */
   async write<T>(fn: (tx: Transaction) => Promise<T>): Promise<T> {
     try {
-      return await this.repo.db.transaction('rw', [...ENTITY_TABLES, 'meta', 'outbox', 'record_revisions'], fn);
+      return await this.repo.db.transaction('rw', this.repo.db.tables, fn);
     } catch (e) {
       throw classifyStorageError(e);
     }
@@ -130,7 +143,8 @@ export class InternalOps {
   }
 
   private async checkParents(table: EntityTableName, row: Record<string, unknown>): Promise<void> {
-    for (const { field, table: parentTable } of PARENTS[table] ?? []) {
+    for (const { field, table: parentTable, nullable } of PARENTS[table] ?? []) {
+      if (nullable && (row[field] === null || row[field] === undefined)) continue;
       const parent = (await this.repo.db.table(parentTable).get(row[field] as string)) as BaseRow | undefined;
       if (!parent) throw new NotFoundError(`${table}.${field} points to a missing ${parentTable} row`);
       if (parent.deleted_at) throw new ImmutableError(`${table}.${field} points to a deleted ${parentTable} row; restore it first`);
@@ -201,6 +215,55 @@ export class InternalOps {
     await this.repo.db.table(table).put(next);
     await this.enqueue(table, next, 'delete', current.revision);
     return next;
+  }
+
+  /**
+   * Revisioned overwrite of a row's content (restore Replace mode and restore undo only). The prior
+   * version goes to record_revisions; identity, ownership and provenance fields of the row are kept.
+   * Immutable tables are refused here; callers quarantine such differences instead.
+   */
+  async replace<T extends BaseRow>(table: EntityTableName, id: string, expectedRevision: number, fields: Record<string, unknown>, deletedAt: string | null, reason: string): Promise<T> {
+    if (table === 'program_versions' || table === 'skill_stage_log') throw new ImmutableError(`${table} rows cannot be overwritten`);
+    for (const f of SYSTEM_FIELDS) if (f in fields) throw new ImmutableError(`${f} is maintained by the repository`);
+    const current = await this.current<T>(table, id, expectedRevision);
+    await this.history(table, current, reason);
+    const { id: _id, profile_id, owner_id, created_at, schema_version, source, source_ref } = current;
+    void _id;
+    const next = { id, profile_id, owner_id, created_at, schema_version, source, source_ref, ...fields, deleted_at: deletedAt, revision: current.revision + 1, updated_at: this.now() } as unknown as T;
+    this.step('row');
+    await this.repo.db.table(table).put(next);
+    await this.enqueue(table, next, deletedAt ? 'delete' : 'upsert', current.revision);
+    return next;
+  }
+
+  /**
+   * Insert a row that is already deleted (a tombstone carried over from a backup), so the deletion is
+   * remembered for future sync even when the record never existed here. No parent check: a tombstone
+   * makes no live reference. Outbox op: delete.
+   */
+  async insertTombstone<T extends BaseRow>(table: EntityTableName, fields: Record<string, unknown> & { id: string }, deletedAt: string, prov: Provenance): Promise<T> {
+    for (const f of SYSTEM_FIELDS) if (f !== 'id' && f in fields) throw new ImmutableError(`${f} is maintained by the repository`);
+    const now = this.now();
+    const row = { ...fields, profile_id: this.repo.profileId, owner_id: null, created_at: now, updated_at: now, revision: 1, deleted_at: deletedAt, schema_version: SCHEMA_VERSION, source: prov.source, source_ref: prov.source_ref ?? null } as unknown as T;
+    this.step('row');
+    await this.repo.db.table(table).add(row);
+    await this.enqueue(table, row, 'delete', null);
+    return row;
+  }
+
+  /** Live rows (in any table) whose parent reference points at `table`/`id`. Uses indexes where they exist. */
+  async liveChildren(table: EntityTableName, id: string): Promise<{ table: EntityTableName; id: string }[]> {
+    const out: { table: EntityTableName; id: string }[] = [];
+    for (const [child, rels] of Object.entries(PARENTS) as [EntityTableName, { field: string; table: EntityTableName }[]][]) {
+      for (const rel of rels) {
+        if (rel.table !== table) continue;
+        const t = this.repo.db.table(child);
+        const indexed = t.schema.indexes.some((i) => i.name === rel.field);
+        const rows = (indexed ? await t.where(rel.field).equals(id).toArray() : (await t.toArray()).filter((r: Record<string, unknown>) => r[rel.field] === id)) as BaseRow[];
+        for (const r of rows) if (!r.deleted_at) out.push({ table: child, id: r.id });
+      }
+    }
+    return out;
   }
 
   /** Explicit owner-confirmed restore of a tombstoned row; history keeps the tombstone. */

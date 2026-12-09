@@ -6,11 +6,12 @@ import { newId } from '../../data/ids';
 import { confirmProgramImport, previewProgramImport } from '../../data/programImport';
 import { Repository } from '../../data/repo';
 import { canonicalJson, sha256Hex } from '../canonical';
+import { parseAliasFile } from '../legacy/aliases';
 import { isoWeekday, resolveSession, totalSets } from './resolve';
 import { parseProgramText } from './schema';
 
 // Opt-in validation of a PRIVATE program file kept outside the repository (AUTH-4 §7). Skipped unless
-//   SV_PROGRAM_FILE=<path> [SV_PROGRAM_REPORT=<path>] npx vitest run privateProgram
+//   SV_PROGRAM_FILE=<path> [SV_ALIAS_FILE=<path>] [SV_PROGRAM_REPORT=<path>] npx vitest run privateProgram
 // It contains no owner data; the file and the report stay wherever the owner keeps them.
 const file = process.env.SV_PROGRAM_FILE;
 
@@ -81,6 +82,21 @@ describe.skipIf(!file)('private program file validation', () => {
     report.import = { first: imported.status, changed: imported.changed, reimport: again.ok ? again.status : 'invalid' };
     expect(again.ok && again.status).toBe('identical-current');
     opened.db.close();
+    if (process.env.SV_ALIAS_FILE) {
+      const aliases = parseAliasFile(readFileSync(process.env.SV_ALIAS_FILE, 'utf8'));
+      expect(aliases.ok ? [] : aliases.issues).toEqual([]);
+      if (aliases.ok) {
+        expect(aliases.file.program_key).toBe(p.program.key);
+        const keys = new Set(p.exercises.map((e) => e.key));
+        expect(aliases.file.aliases.filter((x) => !keys.has(x.exercise)).map((x) => x.key)).toEqual([]);
+        report.aliases = {
+          count: aliases.file.aliases.length,
+          legacy_names: new Set(aliases.file.aliases.map((x) => x.legacy_name)).size,
+          related: aliases.file.aliases.filter((x) => x.relation === 'related').map((x) => x.legacy_name),
+          context_bound: aliases.file.aliases.filter((x) => x.when).length,
+        };
+      }
+    }
     if (process.env.SV_PROGRAM_REPORT) writeFileSync(process.env.SV_PROGRAM_REPORT, JSON.stringify(report, null, 2));
     console.log(`Program file valid. ${p.prescriptions.length} prescriptions, ${p.pending.length} pending fields.`);
   });

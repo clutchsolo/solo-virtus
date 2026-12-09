@@ -73,7 +73,12 @@ Expands `MASTER_SPEC.md` §3 for V2, applying `DECISIONS.md`.
   - Bodyweight with a rolling average (gaps omitted).
   - Strength history: max completed load, reps at load, comparable volume, RIR.
   - Endurance basics from activities: distance, duration, pace.
-  - **Photos:** monthly front, side and back; gallery; side-by-side and adjustable overlay; consistent framing guide. **Local-only by default; sync is a separate opt-in (A7).** No attractiveness or body-fat inference.
+  - **Photos (secondary, optional; D29):**
+    - **Kept:** optional upload; a chronological gallery; existing V1 photos preserved; included in backup and restore.
+    - **Upload handling (D30):** new photos are compressed and size-limited on the device, with a clear disclosure. **Local-only.**
+    - **No recurring photo reminders.**
+    - **Deferred:** side-by-side comparison, adjustable overlay, framing guide, cloud photo sync.
+    - No attractiveness or body-fat inference.
   - Clear empty states. **No trend claim when there are too few samples.**
 - **V1.3:** estimated 1RM (labelled), power, mobility ROM, skill pathways, meaningful PRs with the laurel, weekly and monthly reviews. Edits recompute derived values.
 
@@ -100,7 +105,7 @@ Expands `MASTER_SPEC.md` §3 for V2, applying `DECISIONS.md`.
 - **Account (D5):** email + password, persistent login, sign-out and "sign out and erase this device" (`ARCHITECTURE.md` §6). The not-encrypted notice is shown. The app lock is deferred (D6).
 - **Data:**
   - Sync status and manual retry.
-  - Photo-sync toggle, separate from data sync.
+  - ~~Photo-sync toggle~~: deferred with cloud photo sync (D29). If it is ever reintroduced, it stays separate from data sync and off by default (A7).
   - ZIP export (complete, or explicitly incomplete) and restore with preview and undo; V1 JSON import; "Export for V1" (after cut-over).
   - Backup reminders.
   - Explicit confirmation for destructive actions.

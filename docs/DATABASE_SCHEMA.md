@@ -92,6 +92,13 @@ IndexedDB `soloVirtus` v1:
 
 Derived values (PRs, averages, trends, weekly objectives) are **computed from source records**. Any cache can be rebuilt.
 
+### 3a. Implemented local schema (M2b, schema v2)
+- **Entity stores (synced in M3):** `programs`, `exercises`, `program_versions`, `skill_stage_log`, `sessions`, `session_exercises`, `sets`, `activities`, `mobility_completions`, `meal_logs`, `checkins`, `recovery_metrics`, `bodyweights`, `photo_meta`, `profile`, `preferences`.
+- **Local-only stores:** `meta`, `outbox`, `record_revisions`, `photo_blobs` (original bytes as `Uint8Array`), `legacy_sources` (metadata of exact source files), `import_ledger` (V1 imports and restores), `import_conflicts` (quarantine), `restore_snapshots` (metadata), `blob_chunks`.
+- **`blob_chunks`** holds the bytes of sources and safety copies as ordered 16 MB parts. They're reassembled and SHA-256-verified on read; a missing part is an error. Browsers cap a single IndexedDB value (Chromium: about 127 MB), which a 410 MB benchmark source hit when it was stored whole.
+- **Legacy rows** carry `legacy_hash` (the SHA-256 of their imported content).
+- **Entered values** are `{text, value, unit, unit_source?}`. `null` means not recorded.
+
 ## 4. Dexie (local)
 
 - Databases are per local profile: `sv2-p-<profileId>`. The profile registry is the IndexedDB database `sv2-registry` (O-1, refined by AUTH-5 F2: localStorage isn't atomic across tabs). Binding to an account happens only by explicit confirmation (A15, M3).
@@ -147,11 +154,19 @@ Derived values (PRs, averages, trends, weekly objectives) are **computed from so
 Safety limits (A20), consistent export (A21) and non-destructive undo (A22): `ARCHITECTURE.md` §8. `profile_id` in the manifest is provenance only (A24).
 
 ```
-manifest.json   { format: "solo-virtus-backup", format_version, schema_version, app_version, exported_at, profile_id, change_counter,
-                  counts: {table: n}, files: [{path, sha256, bytes}], photos: [{id, sync_mode, path}],
-                  incomplete: false | {reasons: [...]} }
-data/<table>.json
-photos/<id>.jpg
+manifest.json   { format: "solo-virtus-backup", format_version: 1, schema_version, app_version, exported_at, profile_id, change_counter,
+                  counts: {table: n}, files: [{path, sha256, bytes}],
+                  photos: [{id, sha256, media_type, path}], sources: [{id, sha256, path}],
+                  incomplete: false | {reasons: [...]}, omitted: [{kind: "photo"|"source", id, reason}],
+                  exclusions: [{store, reason}], notice }
+data/<table>.json      every entity table + record_revisions, import_ledger, import_conflicts, legacy_sources (all required)
+photos/<id>.<ext>      original bytes, stored uncompressed
+sources/<id>.bin       exact V1 source files
+README.txt             "not encrypted" notice (and the incomplete reasons, if any)
 ```
+
+- **Validation (review F8):** strict table-specific schemas in `app/src/data/backupSchemas.ts`. Unknown fields, invalid ids, dates, timestamps, enums or non-finite numbers are rejected. Deterministic ids must match their keys or content. Program content must pass the approved program schema. Counts, unique keys, references, photo and source metadata vs bytes, and bookkeeping integrity are checked. Nothing is normalized.
+- **Incomplete backups (F12):** `incomplete` is set if and only if `omitted` lists something. A live photo or source record without its file is accepted only if it's listed in `omitted`.
+- **Size (F11):** a backup is at most **100 MB** (`SUPPORTED.maxBackupBytes`). Export refuses to build anything larger, so every exported backup can be restored.
 
 V2 also imports V1 JSON (§1 format). V1.1 can't read the ZIP format; that is why "Export for V1" exists (`ARCHITECTURE.md` §10).

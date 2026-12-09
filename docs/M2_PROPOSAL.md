@@ -2,7 +2,7 @@
 
 _Status: **APPROVED (AUTH-4, 2026-12-07).**_
 - **M2a** (data layer and program model) is **authorized**.
-- **M2b** (V1 migration, backup/restore, parity, full Data screen) is **planned but not authorized**.
+- **M2b** (V1 migration, backup/restore, parity, full Data screen) was authorized by AUTH-6, and its review corrections F7–F12 by AUTH-8 (`DECISIONS.md`).
 
 _This revision applies AUTH-4: decisions O-1…O-10 approved with safeguards, amendments **A15–A24**, and the training reconciliation outcomes R1–R13. It builds on `ARCHITECTURE.md` and `DATABASE_SCHEMA.md`, which were updated in the same change._
 
@@ -284,12 +284,14 @@ The project namespace UUID is a published constant.
 - **Consistent export (A21):** all tables are read in **one read-only transaction**, so other tabs' writes can't produce a mixed state. Photo blobs are read in the same transaction. Hashing and zipping happen afterwards.
 - **Archive safety (A20)** — configurable limits, each with a clear error, checked **before any write**:
 
-  | Check | Default |
-  |---|---|
-  | Archive size | ≤ 1 GB |
-  | Total decompressed size | ≤ 2 GB |
-  | Entries | ≤ 20,000 |
-  | Per-entry compression ratio | ≤ 100:1 |
+  | Check | Format ceiling | Supported (AUTH-8, F11) |
+  |---|---|---|
+  | Archive size | ≤ 1 GB | **≤ 100 MB** (export and restore) |
+  | Total decompressed size | ≤ 2 GB | ≤ 200 MB |
+  | Entries | ≤ 20,000 | ≤ 20,000 |
+  | Per-entry compression ratio | ≤ 100:1 | ≤ 100:1 |
+
+  The format ceiling is only the reader's backstop; the supported limits are what the app enforces (`ARCHITECTURE.md` §8).
 
   Also rejected:
   - duplicate paths;
@@ -297,7 +299,7 @@ The project namespace UUID is a published constant.
   - malformed manifest, unsupported format or schema version;
   - missing or unexpected entries;
   - SHA-256 or size mismatch;
-  - image bytes whose magic number doesn't match the declared media type (JPEG/PNG/WebP only);
+  - image bytes whose magic number doesn't match the declared media type (a signature check, not decoding);
   - invalid rows or references.
 
   **SHA-256 checks integrity against the manifest only. It doesn't prove authenticity, prevent deliberate modification, or encrypt.**
@@ -386,3 +388,36 @@ The M2a criteria are implemented in PR M2a. The M2b criteria are tests to write 
 | O-10 | Two PRs: M2a, then M2b (separately authorized) |
 
 **Open after AUTH-4:** the pending fields listed in the owner's private validation report (e.g. unspecified shortened mobility sequences and unspecified load conventions). These are **not** decided by the implementation.
+
+## 8. M2b implementation checklist (AUTH-6, written before coding)
+
+| # | Item | Criteria |
+|---|---|---|
+| 1 | **Schema v2 (additive):** entity stores `session_exercises`, `sets`, `activities`, `mobility_completions`, `meal_logs`, `checkins`, `recovery_metrics`, `bodyweights`, `photo_meta`, `profile`, `preferences`; local stores `photo_blobs`, `legacy_sources`, `import_ledger`, `import_conflicts`, `restore_snapshots`. Upgrade test from a populated M2a (v1) database. | M2-01 |
+| 2 | **V1 parser:** strict validation without coercion (a port of `clean()` that keeps missing ≠ 0). Item-level rejects with reasons; file-level rejection only when the file isn't a V1 backup. | M2-10, M2-15, M2-23 |
+| 3 | **Mapping:** deterministic UUID v5 ids; units with entry values (bodyweight lb, runs mi/min, set loads as entered with lb from the V1 "lb / BW" hint); the O-6 zero-distance rule only; photos as original bytes with SHA-256 and a type check. | M2-10 |
+| 4 | **Legacy aliases:** a private `solo-virtus-legacy-aliases` v1 file (optional at import). A match needs the movement **and** a verified context. A template weekday needs verified equipment. `related` links never merge histories. Unmatched or ambiguous names stay legacy-only with provenance. | AUTH-4 §6 |
+| 5 | **Import:** preview (dry run, counter) → confirm → exact source bytes + ledger → chunked transactions → complete. Resume from the ledger cursor. Idempotent (`legacy_hash`). A17 quarantine (inactive; children of quarantined parents also quarantined). Tombstoned identities never resurrected. | M2-11…M2-14, A17, A18, A21 |
+| 6 | **Undo import (A19):** keep edited, referenced and parent-of-kept rows (with reasons); tombstone the rest children-first, with outbox ops; resumable, idempotent; conflicts discarded. | M2-13, M2-14 |
+| 7 | **Backup export:** one read transaction (A21); fflate ZIP; manifest, SHA-256, README "not encrypted"; original photo bytes; incomplete flag; documented exclusions (`outbox`, `meta`, `restore_snapshots`). | M2-18, M2-22, M2-24 |
+| 8 | **Archive safety (A20):** size, entry count, total decompressed size, compression ratio (streamed, aborted early), paths, duplicates, manifest, versions, missing or unexpected files, checksums, image magic, row and reference validation. | M2-19 |
+| 9 | **Restore:** preview with counter; Merge (default) / Replace (typed confirmation); pre-restore snapshot or refusal; one transaction; quarantine; tombstone rules; cross-profile review. **Undo** with preview, redo snapshot, later records kept. | M2-20, M2-21, A22, A24 |
+| 10 | **Parity:** TS port of V1 `plan()` and recovery-v1, compared with the production `index.html` in Edge on a synthetic grid. | M2-17 |
+| 11 | **Settings → Data:** program import, V1 import (progress, resume, undo, conflicts), backup, restore (modes, undo), storage status. Lazy-loaded, accessible. | M2-29 |
+| 12 | **Fixtures and benchmark:** a synthetic V1 fixture generator; an opt-in large-backup benchmark with measured time and memory. | M2-25, M2-26 |
+
+## 9. M2b as implemented (PR `feat/v1.2-m2b-migration-backup`, for review)
+
+- **Schema v2:** additive. Every M2a store, row, index, history entry and outbox op is preserved; tested by upgrading a populated M2a database.
+- **Legacy identity keys:** `session:<date>`, `session-exercise:<date>:<name>`, `set:<date>:<name>:<index>`, `meal:<date>:<content>:<n>`, `activity:<date>:<content>:<n>`, `checkin:<date>`, `metric:<date>:<metric>`, `bodyweight:<date>`, `photo:<sha256>`, `profile`.
+  - Meals and activities are identified by content, so a record later changed in V1 arrives as a new one. The preview therefore lists V2 legacy records **missing from the new source** for the dates it covers. They're kept, for the owner to review; an import never deletes.
+- **Units:** V1 bodyweight in lb ("lbs" label); runs in mi and min; set loads keep the exact entry text, with lb taken from V1's "lb / BW" field hint (recorded as `unit_source`). "BW" is kept as text with the meaning "bodyweight". No load convention is inferred for legacy sets.
+- **Aliases:** a private `solo-virtus-legacy-aliases` v1 file is optional at import. Without it, every V1 name stays legacy-only.
+- **Restore actions:**
+  - **Merge:** add / identical / conflict (quarantined) / skip-deleted (no resurrection) / keep-local-newer / tombstone-local (when the backup's tombstone is newer).
+  - **Replace:** also replace (revisioned) and tombstone-missing.
+  - Immutable rows (program versions, skill history, frozen snapshot fields) are never rewritten: differences are quarantined; only their deleted state can change.
+- **Large payloads:** exact V1 sources and safety copies are stored as 16 MB parts (`blob_chunks`), because of per-value IndexedDB limits (Chromium about 127 MB, found by the benchmark).
+- **Pre-restore safety copy:** stored in `restore_snapshots` when free space is at least 2× its size. Otherwise the restore is refused until the owner downloads it (and undo then needs that file).
+- **Archive limits (defaults):** 1 GB archive, 2 GB total decompressed, 512 MB per entry, 20,000 entries, 100:1 ratio (above 1 MB). Checks: end-of-archive record, completeness of every entry, safe paths, duplicates.
+- **Parity grid:** 25,200 cases: 7 days × 5 phase setups × 8 overrides × 3 equipment × 2 dumbbells × 15 recovery inputs, including threshold boundaries. Five deliberate mutations of the port were all detected.

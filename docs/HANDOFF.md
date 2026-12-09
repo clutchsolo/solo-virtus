@@ -1,6 +1,6 @@
 # Handoff
 
-_Last updated: 2026-12-07 by Claude Code. **M1 complete** (`64011cd`). **M2 planning merged** (`a51977a`). **M2a (PR #5):** ChatGPT approved the direction; review corrections F1–F6 (AUTH-5) are implemented and pushed for re-review. **Do not merge it, or start M2b, without authorization.** The V1.2 app is not deployed._
+_Last updated: 2026-12-09 by Claude Code. **M1** `64011cd`. **M2 planning** `a51977a`. **M2a merged** (PR #5 → `68f2ffb`, AUTH-6). **M2b implemented, with review corrections F7–F12 applied (AUTH-8)**. ChatGPT approved the corrections for phone acceptance, and **iPhone acceptance passed 15/15 (owner-reported, 2026-12-09, AUTH-9)**. PR #6 on `feat/v1.2-m2b-migration-backup` is open for final review. **Do not merge it, or start M3, without authorization.** The V1.2 app is not deployed._
 
 ## Current state
 
@@ -9,7 +9,8 @@ _Last updated: 2026-12-07 by Claude Code. **M1 complete** (`64011cd`). **M2 plan
 | Production | **V1.1** at https://clutchsolo.github.io/solo-virtus/ (`index.html`, merge `bca168e`). Unchanged by docs and M1: the live file still matches `bca168e`. |
 | Docs | PR #2 merged as **`d730877`** (AUTH-2). Q1–Q4 are recorded as D21–D24 in `DECISIONS.md`. |
 | **M1** | **Done.** PR #3 merged at reviewed head `57d8e5a` → merge **`64011cd`**. The merge tree is identical to `57d8e5a`. CI passed on the reviewed head. |
-| **M2** | Planning approved and merged (`a51977a`). **M2a implemented, PR open.** M2b not authorized. |
+| **M2a** | **Merged:** PR #5 at reviewed head `b4ab093` → `68f2ffb` (merge tree identical). V1.1 live file unchanged after the Pages build. |
+| **M2b** | **Implemented; review corrections F7–F12 applied (AUTH-8). PR #6 open, not merged.** V1 import, backup/restore, parity, Data screen. See "M2b" and "AUTH-8 corrections" below. Phone procedure: `M2B_PHONE_TEST.md`; **iPhone: 15/15 passed, owner-reported (2026-12-09)**; Android not run. |
 | Private program | **Current: `Documents\solo-virtus-private\solo-virtus-training\v1.2\`** (AUTH-5 T1–T6). `v1.1\` and the original matrix are kept unchanged. Validated with the M2a schema and resolver. |
 | Private files | **Outside the repository** at `Documents\solo-virtus-private\` (moved by the owner; verified 2026-12-07). It holds `solo-virtus-specification/`, `solo-virtus-backups/`, `solo-virtus-artwork/`, `solo-virtus-training/`, `OWNER_PROFILE.md`, `V1.2_PROGRAM_APPROVAL.md` and `M2_TRAINING_MATRIX_RECONCILIATION.md`. The repo no longer has a `private/` or `solo-virtus-private/` folder; the defensive `.gitignore` rules stay. |
 | V1.1 phone acceptance | **All 11 tests passed, owner-reported** (D27) |
@@ -55,6 +56,152 @@ No router library: a ~20-line hash router (`src/app/router.ts`).
 - **v1:** Python + Edge → the 38 V1 tests.
 
 There is no deploy job.
+
+## Scope amendment AUTH-7 (2026-12-07)
+- **Photos** are secondary and optional: basic upload with compression and disclosure, a gallery, preservation, backup and restore. Comparison, overlays, cloud photo sync and photo reminders are dropped or deferred (D29–D30).
+- **Backups:** no mandatory streaming architecture; realistic-dataset reliability and safe limits are required before release (D31). Nothing is weakened (D32).
+- F7–F12 were provided with AUTH-8 and are corrected (next section). The photo parameters are confirmed (DECISIONS, AUTH-8).
+
+## AUTH-8 corrections (F7–F12), 2026-12-08
+
+| Finding | Reproduced first? | Correction | Permanent tests |
+|---|---|---|---|
+| F7 restore deletion semantics | Yes: Replace revived a deleted meal; an incoming tombstone was dropped | Never revive without an explicit, previewed, revisioned opt-in. Incoming tombstones kept. Immutable versions and history kept. No deletion under a live dependent; no live child under a deleted or quarantined parent. Undo uses the same rules | `backup.test.ts` "F7" (Merge, Replace, opt-in + undo, cross-profile tombstones, immutables/dependents, deleted parents); `m2b-safety.spec.ts` F7 (browser) |
+| F8 domain validation | Yes: a checksum-valid backup with a missing data file and a malformed measurement was accepted | Strict per-table schemas plus semantic checks (`data/backupSchemas.ts`). Image check renamed to a signature check | 17 adversarial cases with recomputed checksums, plus program content with a consistent hash and id |
+| F9 concurrent migration | Status race reproduced (an undone import was re-marked complete). Double-counting **not** reproduced with fake-indexeddb (592 vs 2,361 rows), but the code path was unsafe | Ledger checked and advanced in each write transaction. Transactional `undoing` state. Idempotent, resumable undo | Two-connection unit tests; browser: tab closed mid-import, then Continue × 2 and Continue vs Undo (8/8 stable over 4 repetitions) |
+| F10 undo under concurrency | Yes: a parent was tombstoned under a child created during undo | Undo previews carry `changeCounter` (stale previews refused). Every row re-checked at execution. Actual outcome recorded. Same for undoing a restore | Stale preview, child from another connection, edit during undo, double undo-restore from two tabs |
+| F11 resource safety | Yes: one 40 MB callback; a data-descriptor bomb passed the ratio check | Central-directory preflight plus 16 KB slices. Declared size must equal the actual size. ZIP64, encryption and unknown methods refused. Supported limits checked before reading and on export | `archive.test.ts` F11 (largest allocation ≤ 16.5 MB, descriptor bomb, under-declared size, unsupported features, header mismatch); export/import/restore limits; browser refusal of 101 MB / 51 MB files with data intact and heap growth < 40 MB |
+| F12 incomplete backup | Yes: one missing source chunk aborted the export | Checksum-verified export; omitted items listed; `-INCOMPLETE` file name; explicit acceptance; Replace deletes nothing | Missing chunk, corrupt chunk and photo, incomplete Replace |
+
+**Benchmark finding fixed during this round.** Profile B's first run failed:
+- **What happened:** the second restore was refused because the safety-copy estimate was 111.6 MB, over the limit.
+- **Cause:** the estimate counted every data file at its *uncompressed* JSON size, which would have rejected the realistic dataset.
+- **Fix:** export now refuses early only when stored photos and sources alone exceed the limit (a lower bound). It then checks the **built** archive exactly, with the same central-directory preflight restore uses.
+- **Result:** an export the app produces always passes restore's limits. A unit test covers large-but-compressible data, and the rerun passed.
+
+**Supported limits (`domain/backup/limits.ts`):**
+- backup ≤ 100 MB (export and restore);
+- V1 file ≤ 50 MB;
+- program or mapping file ≤ 5 MB;
+- the 1 GB format ceiling is a backstop only.
+
+The limits weren't lowered: the largest realistic profile uses 82% of the backup limit.
+
+## M2b: what exists
+
+- **Schema v2:** additive. Adds the entity stores `session_exercises`, `sets`, `activities`, `mobility_completions`, `meal_logs`, `checkins`, `recovery_metrics`, `bodyweights`, `photo_meta`, `profile`, `preferences`, and the local stores `photo_blobs`, `legacy_sources`, `import_ledger`, `import_conflicts`, `restore_snapshots`, `blob_chunks`.
+  - Tested by upgrading a populated M2a database.
+  - Large sources and safety copies are stored in 16 MB parts: the benchmark found Chromium's ~127 MB per-value IndexedDB limit with a 410 MB V1 file.
+- **V1 import** (`data/legacyImport.ts`, `domain/legacy/`):
+  1. Strict parse with no coercion (missing ≠ 0), and item-level rejects with reasons.
+  2. Dry-run preview; confirmation stores the **exact source bytes** (SHA-256 re-check) and a ledger.
+  3. Chunked transactions with resume.
+  - Repeated imports are idempotent (`legacy_hash`); conflicts are quarantined (A17); tombstones are never resurrected.
+  - Undo is dependency-aware (A19).
+  - Records missing from a newer source are reported, not deleted.
+  - Private alias file optional (Pull-ups and Dips "related" only; Leg curl needs verified gym + template).
+- **Backup/restore** (`data/backup.ts`, `domain/backup/archive.ts`):
+  - **Export:** ZIP with manifest, SHA-256, original photo bytes, exact V1 sources, README "not encrypted", incomplete flag, documented exclusions. One read transaction.
+  - **Safety:** streamed safe reading (size, entries, total, ratio, paths, duplicates, truncation), then manifest, checksum, image, record and reference validation before any write.
+  - **Restore:** Merge (default) / Replace (typed "REPLACE"); cross-profile acceptance; pre-restore safety copy or refusal; one transaction.
+  - **Undo:** keeps later changes and records, and stores a redo copy.
+- **Parity:** an exact TS port of V1 `plan()` and recovery-v1 equals production `index.html` on **25,200** synthetic cases. Five deliberate mutations were detected.
+- **Settings → Data** (lazy chunk): program import, V1 import (preview, progress, resume, undo, quarantine count), backup export, restore (modes, review, typed confirmation, safety copy, undo, redo copy download), storage status.
+- **Private (outside repo):** `solo-virtus-training/v1.2/legacy-aliases.v1.json` (48 aliases, 47 V1 names), validated against the v1.2 program. Program v1.2 is unchanged and still validates.
+
+## M2b iPhone acceptance (AUTH-9, 2026-12-09)
+
+**Device:** iPhone 15, iOS 27.2.1, Safari. **Method:** `M2B_PHONE_TEST.md` (Personal Hotspot plus a single-use HTTPS certificate). **App:** built from PR head `4e719d1`; the same bundle hashes as the PR build. **Data:** synthetic fixtures only. Results are **owner-reported**: Claude Code saw the server's request log, not the screen. Timings are rough estimates by the owner.
+
+| # | Test | Result | Observed |
+|---|---|---|---|
+| 1 | Navigation | Pass | No problems reported |
+| 2 | Program import | Pass | Imported (confirmed by test 3) |
+| 3 | Persistence | Pass | After a full Safari restart, re-import said "already imported… nothing will change". The storage line wasn't checked. |
+| 4 | Migration | Pass | "Imported 594 records" |
+| 5 | Duplicates | Pass | "Nothing to import" |
+| 6 | Three years | **Pass on the second download** | `3-v1-three-years.json`: preview about 2 s, import about 8 s, 20,710 records, page responsive. `4-v1-three-years-50-photos.json`: the **first download reached the phone incomplete** (41,648,128 of 41,695,863 bytes, SHA-256 `9f228bc3…` vs `df2c2c53…`; checked with a temporary on-device file-check page). The app refused it with "not valid JSON (JSON Parse error: Unterminated string)" and changed nothing. A fresh download imported in 1–2 s (50 new records; the rest correctly recognised as duplicates). |
+| 7 | Export | Pass | About 4 MB, saved instantly, no "incomplete" warning |
+| 8 | Restore (Merge) | Pass | "Worked" (no counts recorded) |
+| 9 | Deleted stay deleted | Pass | Undo: 594 removed, 0 kept. The Merge preview reported 594 deleted, which stay deleted. Re-import preview: "Nothing to import". |
+| 10 | Restore into empty storage | Pass | 1–2 s, responsive |
+| 11 | Undo restore | Pass | "Worked" |
+| 12 | Not a backup | Pass | "Backup not restored, nothing was changed: the file is not a ZIP archive." |
+| 13 | Oversized backup | Pass | Expected 100 MB refusal |
+| 14 | Oversized V1 | Pass | Expected 50 MB refusal |
+| 15 | Still accessible | Pass | Export 7.5 MB; no freeze or reload during tests 12–15 |
+| Optional | Two tabs | **Not performed** | |
+
+**Notes**
+- The 4 MB backup vs about 10 MB on desktop Profile A is plausible: the desktop profile went through restore → undo → restore, which doubles the change history.
+- **Truncated download:** the cut was at exactly 1,271 × 32 KiB. File 4 and file 5 were logged in the same second, so the next download probably started early. The server logged the whole response as sent. Cause (Safari/iOS download handling or the transfer) **not determined**. The procedure now downloads files one at a time and checks their sizes.
+
+**Security and cleanup (verified):**
+- only the iPhone connected to the hotspot, and the server log shows **0 refused or foreign clients**;
+- the certificate fingerprint matched on the phone;
+- the signing key never existed after creation;
+- the certificate server delivered once and stopped, and port 8080's rule was removed straight after;
+- after the test: the server stopped, no listener on 8080/8443, no "SV phone test" firewall rules;
+- the broad Node.js rules are **disabled**, as approved;
+- the test folder (app copy, fixtures, certificate, server key, diagnostic page) and the logs were deleted;
+- the owner reported removing the test site's data, the downloaded files, the certificate profile and its trust, and restoring Safari's download location (iCloud Drive). The real V1.1 site data was not touched (only the test address was deleted).
+
+**Not verified on the phone:** memory use, offline use, Android.
+
+**Repository checks (AUTH-9 commits `a6d4c11`, `4c7a738`, `2aa0cc0`):**
+
+| Check | Result |
+|---|---|
+| Unit (local) | 259 passed, 2 opt-in skipped (adds 5 helper safety tests) |
+| Lint, types, build, size | Clean; initial JS unchanged; Data chunk 96.1 KB gzip, same file hash as the build tested on the phone |
+| `npm audit` | 0 vulnerabilities |
+| V1 suite | 38/38; `index.html` and `tests/` unchanged vs `main` |
+| Privacy scan | 47 files, 0 matches; no certificates, keys or personal network names committed |
+| CI run 48364553393 on `4c7a738` | **Failed:** the V2 job's one-time certificate delivery test hung on Linux. The server exited the instant the response was handed over, and the test client ignored response errors. V1 job passed. |
+| CI run 48365184379 on `2aa0cc0` | **Both jobs passed** after the fix (graceful close, `Connection: close`, fail-fast test client). The fix wasn't reproduced on Linux locally; CI is the evidence. |
+
+## M2b test results after AUTH-8 (local, 2026-12-08)
+
+**Environment:** Windows 11 ARM64 laptop (Snapdragon X, 15.6 GB RAM), Microsoft Edge 158.0.4370.61, Node 26.14.0. Synthetic data only. **Not a phone measurement.**
+
+| Check | Result |
+|---|---|
+| Unit (Vitest) | **254 passed**, 2 opt-in skipped (private program check; phone-fixture generator) |
+| Private program v1.2 + aliases (opt-in check, private files read in place, not copied) | **Passed** |
+| End-to-end (Edge) | **60 passed**, 0 failed; 17 skipped by design (13 screenshot captures, large benchmark, 3 profile benchmarks). Includes parity (25,200 cases, 0 differences), axe on all pages and the Data screen previews, and the 4 new `m2b-safety` browser tests |
+| Reruns / failures during the round | (1) The first full e2e run after the UI changes had 5 failures: 4 `m2b.spec.ts` failures from a renamed file label (fixed by restoring the label) and 1 `data.spec.ts` failure ("preview, confirm, idempotent re-import") that **did not reproduce** on the immediate rerun or the final full run. Recorded as an unexplained single failure. (2) The new two-tab tests first failed on test-side issues (cross-page locator; a refusal message wording not in the pattern), then passed 8/8 over 4 repetitions. (3) Profile B's first run exposed the export-estimate defect described above |
+| Lint / typecheck | Clean |
+| Size | Initial JS **73.0 KB gzip** (budget 250 KB). The lazy Data chunk is 96.1 KB gzip (it was 65.9 KB at M2a; it grew with the backup schemas and archive reader) |
+| `npm audit` | 0 vulnerabilities |
+| V1 suite | **38/38**. `index.html` and `tests/` unchanged; the local file matches `bca168e` apart from CRLF checkout line endings |
+| Production | Live `index.html` md5 `02a7ba4a…` = `bca168e` |
+| Privacy / secrets | Deny-list (32 private terms) and secret-pattern scan of all 45 changed or new files: **0 hits**; no backup, `.env` or private paths |
+| CI (PR #6) | Run 47992672077 on `9fdd97f`: V1 job **passed**; V2 job **failed** on one unit test (`legacyImport.test.ts`, "stopping after any chunk and resuming…") at Vitest's 5 s default. Locally it takes about 2.5 s, the same before and after AUTH-8 (measured on both versions), so it's not a regression; CI's runner is slower. Fixed in `b8d21f5` with an explicit 30 s timeout for that one test. Run 47993101993 on `b8d21f5`: **both jobs passed** |
+
+### Backup benchmarks (complete history)
+
+Timings are wall-clock from the UI. The heap is Chromium `performance.memory` sampled every 100–200 ms (approximate). "Longest task" is the longest main-thread block (PerformanceObserver `longtask`), i.e. how long the page was unresponsive at a time. Everything below was **measured** on the environment above, except where a cell says "not measured".
+
+| Run | Date / code | Records | Photos | V1 source | ZIP | V1 validate | V1 import | Export | Restore validate | Restore apply | Total | Peak heap (import / export / restore) | Longest task (import / export / restore) | Integrity | Outcome |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Historical 1: 730 days + 20 × 0.5 MB | 2026-12-07, M2b before AUTH-8 | not measured | 20 | 13.5 MB | 24.7 MB | 2.2 s | 9.2 s | 1.1 s | 2.1 s | 9.4 s | not measured | ~120 MB (single peak across steps) | not measured | restore completed; logical equality not measured | Passed. Still within the new limits (V1 ≤ 50 MB, ZIP ≤ 100 MB) |
+| Historical 2: 730 days + 200 × 1.5 MB | 2026-12-07, M2b before AUTH-8 | not measured | 200 | 391 MB | 686 MB | 5.2 s | 13.9 s | 8.5 s | 4.4 s | 15.2 s | not measured | ~2.6 GB (single peak) | not measured | restore completed; logical equality not measured | Passed on desktop after chunked storage (the first attempt failed on Chromium's ~127 MB value limit). **Now refused by design:** V1 > 50 MB and ZIP > 100 MB. Not rerun (review §4); safe refusal is shown by `m2b-safety.spec.ts` with 101 MB and 51 MB files |
+| **Profile A** run 1: 3 years, no photos, bookkeeping cycle | 2026-12-08, AUTH-8 (before the export fix) | 21,302 live + 42,604 revisions, 3 ledgers, 1 source | 0 | 0.73 MB | 10.0 MB | 2.3 s | 11.0 s | 3.8 s | 1.4 s | 19.6 s | 104 s | 68 / 234 / 252 MB | 373 / 1,526 / 1,186 ms | logical, counts, photos, source SHA-256: **all equal** | Passed |
+| **Profile A** run 2 | 2026-12-08, AUTH-8 final | same | 0 | 0.73 MB | 10.2 MB | 2.3 s | 18.5 s | 3.8 s | 1.4 s | 25.9 s | 133 s | 68 / 233 / 250 MB | 422 / 1,519 / 1,199 ms | **all equal** | Passed |
+| **Profile B** run 1: A + 50 photos × 600 KB | 2026-12-08, AUTH-8 (before the export fix) | — | 50 | 41.7 MB | — | — | — | — | — | — | — | — | — | — | **Failed:** second restore refused (safety-copy estimate 111.6 MB); defect fixed |
+| **Profile B** run 2 | 2026-12-08, AUTH-8 final | 21,352 live + 42,704 revisions, 3 ledgers, 1 source | 50 | 41.7 MB | **81.9 MB** (82% of the limit) | 2.4 s | 17.7 s | 4.5 s | 1.6 s | 29.2 s | 151 s | 147 / 371 / **549 MB** | 595 / 1,866 / 1,291 ms | **all equal** | Passed |
+| **Profile C**: V1 file of the owner's size class | 2026-12-08, AUTH-8 final | 29 live + 58 revisions | 0 | 1.2 KB | 21 KB | 0.1 s | 0.1 s | 0.1 s | 0.2 s | 0.2 s | 3.8 s | 10 / 17 / 18 MB | 0 / 0 / 0 ms | **all equal** | Passed |
+
+Notes:
+- **Bookkeeping cycle (A–C):** import in browser profile 1 → export → restore into profile 2 → undo restore → restore again with "bring back deleted records". That gives every record two revisions → export (measured) → validate and restore into profile 3 (measured) → compare live business content, per-table counts, photo SHA-256 and the V1 source SHA-256 between profiles 2 and 3.
+- **Profile C assumption:** the owner's real V1 backup is **119 bytes** (only the size was read, never the content). It's essentially empty, so C uses a minimal synthetic V1 file of the same size class (1.2 KB, one day). If the owner's real history is larger, Profile A is the better guide.
+- **Profile B is a deliberate worst case.** The 50 photos are counted about twice: as stored photos and base64-encoded inside the preserved V1 source.
+- **Variance:** the V1 import took 11.0 s in one run and 18.5 s in the other on the same data. Timings vary by run.
+- **Responsiveness:** the page blocks for up to about 1.9 s at a time during export and about 1.3 s during restore (Profile B).
+- **D31:** streaming stays conditional technical debt. These results don't justify it for realistic data; phone memory is **[UNVERIFIED]** until the owner runs `M2B_PHONE_TEST.md`.
+
+### Earlier M2b results (before AUTH-8, 2026-12-07)
+Unit 207 passed; e2e 56 passed; lint and types clean; V1 38/38.
 
 ## M2a: what exists (`app/src/domain`, `app/src/data`)
 
@@ -133,6 +280,7 @@ Screenshots (synthetic clock, empty state): `docs/screenshots/m1/`, including th
 ## Owner actions
 1. ~~V1.1 phone acceptance~~: done, all 11 tests passed (owner-reported). Keep exporting backups regularly.
 2. ~~Move private folders out of the repo~~: **done by the owner** (now `Documents\solo-virtus-private\`). Previously recommended: move `solo-virtus-private\` out of the repo folder, e.g. to `Documents\SOLO-Virtus\`. They are git-ignored, but anything inside the repo folder can still be exposed by a local web server (the V1 test server and `python -m http.server` serve the repo root) or by a future deploy step that copies the folder. `private/` is likewise served by those local servers; keep the Python server on 127.0.0.1.
+3. **After the iPhone test:** once your Wi-Fi is back, reconnect the computer to it and turn the iPhone's Personal Hotspot off. The two broad "Node.js JavaScript Runtime" firewall rules stay disabled (AUTH-9). To restore them: `Get-NetFirewallRule -DisplayName "Node.js JavaScript Runtime" | Enable-NetFirewallRule` (administrator).
 
 ## M1 merge verification (2026-12-07)
 - **PR #3 before merge:** head `57d8e5a` (the reviewed revision), mergeable/CLEAN, both CI jobs passed.
@@ -141,13 +289,16 @@ Screenshots (synthetic clock, empty state): `docs/screenshots/m1/`, including th
 - `git diff 57d8e5a 64011cd` is empty. `index.html` and `tests/` are identical to `bca168e`.
 - **After the Pages build of `64011cd`:** the live `index.html` md5 `02a7ba4a…` equals `bca168e`, so V1.1 is unchanged.
 
+## Open issues
+- **Phone memory is unverified.** Profile B peaks at about 550 MB of JS heap on desktop. The iPhone handled the 42 MB V1 file and the restores without problems reported, but memory wasn't measured.
+- **Unclear message for incomplete files:** a truncated V1 file is reported as "not valid JSON (JSON Parse error: Unterminated string)". The behaviour is correct (refused, nothing changed), but the wording doesn't say the file looks incomplete. Candidate wording fix; not authorized.
+- **iPhone download truncation** (test 6, first try): cause not determined; the procedure now checks sizes.
+- **Long main-thread blocks** of up to about 1.9 s during export and restore. Acceptable for now; it could move to a worker later (not authorized).
+- **Copied import ledgers:** after a restore into another profile, the copied V1-import ledgers show an "Undo…" button that would undo nothing, because the restored rows belong to the restore. This is harmless, but it can confuse; the phone procedure orders its tests around it.
+- **One unexplained `data.spec.ts` failure** in one full run; it didn't recur in three later runs.
+
 ## Next steps
-1. ChatGPT reviews the M2a PR. The owner may share the private decision record and validation report directly, not via GitHub.
-2. The owner confirms Claude Code's six interpretations and the 19 pending fields in the private decision record.
-3. M2b only after explicit authorization.
-2. **Before M2:**
-   - ChatGPT reviews the private exercise-role mapping and phase-prescription matrix (A14). I prepare it privately once asked.
-   - M2 authorization, covering:
-     - the Dexie schema;
-     - the V1 importer and fixtures;
-     - the ZIP backup library choice (`fflate`) and schema validation library (`zod`/`valibot`) licence and size review.
+1. ChatGPT independently reviews the corrected PR #6.
+2. ~~Physical-phone acceptance~~: iPhone done (15/15, owner-reported). Android optional.
+3. The owner explicitly authorizes the merge; M3 (auth, Supabase, sync) needs its own authorization.
+4. Importing the owner's real V1 backup needs separate explicit authorization (not done).

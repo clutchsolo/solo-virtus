@@ -8,6 +8,16 @@ Requirement IDs come from `MASTER_SPEC.md` §3 and decisions from `DECISIONS.md`
 - [ ] Owner acceptance; physical-device results reported as owner-confirmed only.
 - [ ] Known limitations documented.
 - [ ] Backup and rollback tested.
+- [ ] **Backup readiness (D31):**
+  - safe operational resource limits enforced (archive, entry and decompressed size, entry count, ratio). Supported sizes (AUTH-8, F11): backup ≤ 100 MB for export and restore, V1 file ≤ 50 MB, checked before the file is read. **Done in M2b; verified on desktop Edge only.**
+  - archive validation (A20);
+  - every failure gives an actionable error message;
+  - backup and restore of a **realistic dataset** verified on the owner's phone (owner-confirmed). **iPhone 15 / iOS 27.2.1 Safari, 2026-12-09: 15 of 15 M2b phone tests passed, owner-reported** (three years of synthetic records plus 50 photos; oversized files refused). Android not run. Phone memory not measured.
+
+  Proposed definition of a realistic dataset, *[PROPOSED — confirm]*: three years of daily training, nutrition and recovery records; the owner's actual V1 backup size class; and up to 50 photos at the D30 limits. Larger archives must be refused safely with a clear message, never crash or half-apply.
+  - Benchmarked on desktop as **Profiles A, B and C** (`app/e2e/profiles.spec.ts`; results in `HANDOFF.md`).
+  - Phone procedure: `M2B_PHONE_TEST.md` (owner-reported results only; iPhone method AUTH-9).
+  - Safe refusal of oversized files is tested in `app/e2e/m2b-safety.spec.ts`.
 - [ ] Independent review of the actual diff (ChatGPT).
 - [ ] Explicit merge/deploy approval.
 
@@ -40,7 +50,7 @@ Each report covers:
 | R2 | V1.2 | recovery-v1 parity with V1.1 on a full fixture grid. Fired rules listed. Pain/illness gate overrides everything. Missing data labelled "No recovery data — standard prescription.", never favorable, no recovery-driven increase, manual check-in offered (D3, D21). recovery-v2 disabled. |
 | R3 | V1.2 basic | Mobility completion persists and syncs. |
 | R4, P2 | V1.3 | Sample counts. Gaps omitted. No causal wording. PRs recompute after edit or delete. |
-| P1 | V1.2 basic | Rolling average excludes gaps. "Insufficient data" shown instead of a trend claim. Photos local-only by default and **never uploaded without opt-in** (A7). Comparison controls. |
+| P1 | V1.2 basic | Rolling average excludes gaps. "Insufficient data" shown instead of a trend claim. **Photos (D29, D30):** optional upload with on-device compression, size limit and disclosure; chronological gallery; legacy originals preserved byte-exactly; local-only, **never uploaded** (cloud photo sync deferred; A7 applies if it is ever introduced); no photo reminders. Comparison and overlay controls deferred. |
 | C1/C2 | V1.2 basic | Every decision has a rule version and evidence. A program edit creates a new version. Completed workouts are never rewritten. Reversal by a new version. |
 | C3 | V1.2 (M6) | Schema-reviewed proposals (D10). Malformed, duplicate, stale, unknown-reference and wrong-unit proposals rejected. Exact diff. Approve, reject, defer. Transactional apply. Audit. No executable content rendered. App enforces minor/major (A2). |
 | S1–S3 | V1.2 basic | Recurrence across DST. Monday week start (D16). Inclusive phase boundaries and gap warning. Completed sessions immutable. ICS valid, stable UID, no private details by default. |
@@ -67,7 +77,7 @@ Each report covers:
 
 Equality is **logical** (records and blobs), never physical IndexedDB bytes.
 
-**Data and migration (A6), M2b:**
+**Data and migration (A6), M2b:** implemented in the M2b PR; results are listed in HANDOFF.
 - Repeated import yields identical results.
 - Conflicting legacy records are quarantined: inactive, never double-counted, no unique-key violation (A17).
 - Original source bytes are preserved exactly (SHA-256 re-check, A18).
