@@ -1,6 +1,6 @@
 # Handoff
 
-_Last updated: 2026-12-09 by Claude Code. **M1** `64011cd`. **M2a** `68f2ffb`. **M2b** `eb9b233` (AUTH-10). **M3 planning merged** as `27e13cd` (PR #7, AUTH-11). **M3a implemented** on `feat/v1.2-m3a-server`, with **review corrections F13–F18 (AUTH-12)**; **PR #8 is open for re-review, not merged.** M3b–M3d aren't authorized. No hosted Supabase project exists or is connected. The V1.2 app is not deployed._
+_Last updated: 2026-12-09 by Claude Code. **M1** `64011cd`. **M2a** `68f2ffb`. **M2b** `eb9b233` (AUTH-10). **M3 planning merged** as `27e13cd` (PR #7, AUTH-11). **M3a implemented** on `feat/v1.2-m3a-server`, with **review corrections F13–F18** and **follow-ups F14a, F13a/F18a, F18b (AUTH-12)**; **PR #8 is open for re-review, not merged.** M3b–M3d aren't authorized. No hosted Supabase project exists or is connected. The V1.2 app is not deployed._
 
 ## Current state
 
@@ -150,6 +150,19 @@ Details, contracts and measurements: `M3_PROPOSAL.md` §11.
 3. A long-running transaction anywhere in the database delays every device's pull. Measured as a delay, never a loss.
 4. Supabase's hosted security advisor wasn't available (there is no hosted project). The local equivalents used are the CLI linter and the privilege tests.
 5. The idempotency records' size is the measured cost of keeping them forever (A26). Any pruning needs a separate protocol and approval.
+
+## M3a follow-up corrections F14a, F13a/F18a, F18b (AUTH-12)
+
+**Reproduction:** run 48396596588 on `32fc99c`. 5/5 reproduction tests failed as expected; the 68 others passed.
+
+**Corrections:** `2597e8e` (details in `M3_PROPOSAL.md` §13). CI run 48397370276 passed all three jobs:
+- 76/76 database tests;
+- unit 260;
+- e2e 60;
+- V1 suite passed;
+- lint 0/0, no drift.
+
+**Storage:** 44.0 MB for three years; upload 50 s (content hash on write).
 
 ## M3a review corrections F13–F18 (AUTH-12)
 

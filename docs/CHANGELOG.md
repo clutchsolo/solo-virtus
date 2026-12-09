@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### V1.2 M3a — follow-up corrections (AUTH-12, PR #8)
+- **F14a:** initialization uploads are bound to the current claim (`p_init_id`); records carry a canonical content hash; completion verifies `table/id/content`; lost acknowledgements are answered only for the completing claim.
+- **F13a/F18a:** final merged records are size-checked and validated on update and delete.
+- **F18b:** pull pages are chosen from stored size metadata before any full record is read.
+- 76 database tests.
+
 ### V1.2 M3a — review corrections F13–F18 (AUTH-12, PR #8)
 - **F13:** record schema versions are a per-protocol client capability; no replace, restore or downgrade of newer records by older clients; update and delete merge, and merged updates are validated; `update_required` keeps the op id free.
 - **F14:** initialization claims have an `init_id` and generation; take-over is explicit; stale claims can't upload or complete; completion requires the exact declared snapshot (count + digest) and waits for in-flight uploads.

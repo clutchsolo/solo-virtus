@@ -1,6 +1,6 @@
 # M3 Proposal — Authentication, database security and synchronization
 
-_Status: **APPROVED with refinements A25–A34 (AUTH-11, 2026-12-09).** Owner decisions O3-1…O3-10 approved. **Only M3a** (server side, disposable CI databases) is authorized; M3b–M3d each need their own authorization. **M3a is implemented in PR #8 (§11), with review corrections F13–F18 (§12); awaiting review, not merged.** Where this document and older text in `ARCHITECTURE.md` §5–§6 or `DATABASE_SCHEMA.md` §5–§6 differ, **§10 (refinements) wins**, then the rest of this document._
+_Status: **APPROVED with refinements A25–A34 (AUTH-11, 2026-12-09).** Owner decisions O3-1…O3-10 approved. **Only M3a** (server side, disposable CI databases) is authorized; M3b–M3d each need their own authorization. **M3a is implemented in PR #8 (§11), with review corrections F13–F18 (§12) and follow-up corrections F14a, F13a/F18a, F18b (§13); awaiting review, not merged.** Where this document and older text in `ARCHITECTURE.md` §5–§6 or `DATABASE_SCHEMA.md` §5–§6 differ, **§10 (refinements) wins**, then the rest of this document._
 
 **IDs:** D5, D6, D12, D13, D14, D17, D29–D32, A3, A4, A7, A8, A15, A17, A19, A21–A24, O-1, O-5, AUTH-8 (F7, F9, F10). Builds on `ARCHITECTURE.md` §5–§6 and `DATABASE_SCHEMA.md` §2–§6, which already describe the proposed sync design. This document reconciles them with what M2 actually built, and turns them into stages with tests.
 
@@ -750,3 +750,57 @@ ChatGPT's review of PR #8 at `5960e8d` raised F13–F18. Each finding was **repr
 | Profile A storage (with the same representative edits, all indexes, tombstones, idempotency records, audit history and bookkeeping) | **43.6 MB** for three years (≈ 14.5 MB per year): entities 27.0 MB, `processed_ops` 14.5 MB, `row_history` 2.0 MB |
 
 The earlier 43.1 MB measurement already included the representative edits, all indexes and the bookkeeping. The +0.5 MB comes from the larger fingerprint input and run-to-run variation, not from anything previously left out.
+
+## 13. AUTH-12 follow-up corrections (F14a, F13a/F18a, F18b)
+
+ChatGPT's follow-up review of `0b53dad` accepted F13–F18 in substance and raised three remaining discrepancies.
+
+**Reproduced first:** a temporary test file against the uncorrected server, CI run 48396596588 on `32fc99c`. All 5 failed as expected; the other 68 database tests passed:
+- an upload naming no claim was accepted;
+- completion with the right identity but other contents initialized the account;
+- a superseded claim's completion retry was answered `initialized`;
+- an oversized merged update was applied;
+- a schema-violating merged delete was applied.
+
+**Corrected** in `2597e8e`; CI run 48397370276 passed all three jobs with **76/76 database tests**. **Where this section differs from §11–§12, it wins.**
+
+| Finding | Correction |
+|---|---|
+| **F14a** claim binding and content-verified completion | `sv_apply_changes(p_protocol, p_device_id, p_ops, p_init_id)`. While the account is initializing, only the current claim's device naming the current `init_id` may upload. Otherwise the result is `sv:not_initialized` (no claim named) or `sv:stale_initialization` (a superseded claim, including the same device after it claimed again). After initialization, uploads naming a claim are stale and ordinary sync names none. `processed_ops` records the claim of each op. Every record stores `data_sha256` (SHA-256 of its canonical JSON, set by the stamp trigger on every write path), and the completion digest covers `table/id/data_sha256`, so the same identity with other contents, a rejected mutation or a missing upload keeps the account initializing (`incomplete`). A lost completion acknowledgement is answered `initialized` only for the claim recorded in `completed_init_id`; any other claim gets `sv:stale_initialization` |
+| **F13a / F18a** final-record checks | `update` and `delete` build the merged record, then check it against the 1.5 MiB limit (`too_large`) and validate it in its own schema version (`invalid`) before writing. `insert`, tombstone inserts, `replace` and `undelete` already write exactly the validated, size-checked payload. Every rejection happens before the write, so stored data is unchanged (tested) |
+| **F18b** bounded intermediate memory | Each record stores `data_bytes`, generated from its JSON. A pull page is chosen from metadata only (table, id, txid, rank, `data_bytes`: at most limit + 1 small entries). Then **only the chosen rows' full records** are read. A row rewritten in between now has a txid ≥ `W` (every transaction below `W` had finished), so it's left out and delivered by the next session. Pagination keys, watermark and dependency order are unchanged; an oversized record is still reported by name, never skipped |
+
+### 13.1 Guarantees (by construction and tested) vs estimates
+- **Guaranteed:**
+  - every page carries **at most 2 MiB of record JSON**, because a record is at most 1.5 MiB so the first always fits;
+  - full records are materialized only for the chosen page;
+  - the candidate list holds at most `limit + 1` metadata entries;
+  - large `jsonb` values stay in TOAST and are not read by the metadata query, since it reads only `data_bytes` and key columns;
+  - no record is skipped.
+- **Measured** (CI): twelve 600 KB records arrive in 4 pages of 1.81, 1.80, 1.80 and 1.80 MB, each exactly once. Profile A downloads in 22 pages (largest 0.80 MB, 16.0 MB total).
+- **Estimated, not measured:** server memory per call. No memory profiler was run on the CI database.
+
+### 13.2 Client responsibilities for M3c (updated)
+- **Before uploading:**
+  - persist the approved snapshot (records and their content hashes) and the claim's `init_id`;
+  - send every initialization upload with that `init_id`.
+- **On `stale_initialization`:** stop uploading, keep local data and pending ops, and re-read `sv_account_status`. If the account is initialized, switch to download/merge (ordinary sync).
+- **Completion:** declare `table/id/content-hash` for exactly what the account should hold after reconciliation. On `incomplete`, compare with the manifest and the pulled contents; upload, download or resolve the difference; then retry.
+- Keep pre-binding outbox entries until completion succeeds.
+
+### 13.3 Updated measurements (CI run 48397370276)
+| Item | Result |
+|---|---|
+| Profile A storage (same edits, all indexes and bookkeeping, plus the new `data_sha256` and `data_bytes` columns) | **44.0 MB** for three years (≈ 14.7 MB per year): entities 29.5 MB, `processed_ops` 12.4 MB, `row_history` 2.0 MB |
+| Profile A upload on the CI runner | 50 s (it was 24 s; the difference is the per-record content hash computed on write) |
+| Profile A full download | 22 pages, largest 0.80 MB, 16.0 MB, 6.2 s |
+
+The storage limits are unchanged.
+
+### 13.4 F15 re-verified
+The privilege tests check that:
+- every read policy is `owner_id = auth.uid() and sv_auth.is_allowed()`;
+- `sv_auth` is usable only by `authenticated` and contains only `is_allowed()` (`SECURITY DEFINER`);
+- `private` is unreachable.
+
+The revocation test covers direct reads and all eight RPCs. All pass.
