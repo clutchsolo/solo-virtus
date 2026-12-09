@@ -13,16 +13,27 @@ const script = resolve(__dirname, '../../scripts/phone-test.mjs');
 const run = (...argv: string[]) => spawnSync(process.execPath, [script, ...argv], { encoding: 'utf8' });
 const IP = '127.0.0.1';
 
+const output = new WeakMap<ChildProcess, string[]>();
 function start(...argv: string[]): Promise<ChildProcess> {
   const child = spawn(process.execPath, [script, ...argv]);
+  const log: string[] = [];
+  output.set(child, log);
   return new Promise((ok, ko) => {
-    let out = '';
     child.stdout.on('data', (d: Buffer) => {
-      out += d.toString();
-      if (out.includes('Press Ctrl+C')) ok(child);
+      log.push(d.toString());
+      if (log.join('').includes('Press Ctrl+C')) ok(child);
     });
-    child.on('exit', (code) => ko(new Error(`exited ${code}: ${out}`)));
+    child.stderr.on('data', (d: Buffer) => log.push(`[stderr] ${d.toString()}`));
+    child.on('exit', (code, signal) => ko(new Error(`exited ${code ?? signal}: ${log.join('')}`)));
   });
+}
+/** Fails with the step name and the helper's own output instead of an anonymous test timeout. */
+function step<T>(label: string, p: Promise<T>, child: ChildProcess | undefined, ms = 8000): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  const timeout = new Promise<never>((_, ko) => {
+    timer = setTimeout(() => ko(new Error(`step "${label}" did not finish in ${ms} ms; helper output: ${(child && output.get(child)?.join('')) || '(none)'}`)), ms);
+  });
+  return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
 }
 
 type Res = { status: number; headers: Record<string, unknown>; body: string };
@@ -107,13 +118,14 @@ describe('phone test helper', () => {
   }, 30_000);
 
   it('delivers only the public certificate once, then stops', async () => {
-    server = await start('ca', '--dir', dir, '--ip', IP, '--client', IP, '--port', String(PORT + 2));
-    const exited = new Promise<number | null>((ok) => server!.on('exit', ok));
-    expect((await get(PORT + 2, '/tls/server.key', { http: true })).status).toBe(404);
-    const crt = await get(PORT + 2, '/ca.crt', { http: true });
+    server = await step('start the certificate server', start('ca', '--dir', dir, '--ip', IP, '--client', IP, '--port', String(PORT + 2)), undefined);
+    const child = server;
+    const exited = new Promise<number | string | null>((ok) => child.on('exit', (code, signal) => ok(code ?? signal)));
+    expect((await step('request a forbidden path', get(PORT + 2, '/tls/server.key', { http: true }), child)).status).toBe(404);
+    const crt = await step('download the public certificate', get(PORT + 2, '/ca.crt', { http: true }), child);
     expect(crt.status).toBe(200);
     expect(crt.body).toBe(ca.toString());
     expect(crt.body).not.toMatch(/PRIVATE KEY/);
-    expect(await exited).toBe(0);
+    expect(await step('the server stops by itself', exited, child)).toBe(0);
   }, 30_000);
 });

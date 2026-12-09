@@ -1,6 +1,7 @@
 # SOLO Virtus: configuration for the DISPOSABLE Supabase stack used only in CI (M3a, AUTH-11, O3-1).
 # Generated from the Supabase CLI v2.122.1 template; unused services are disabled. Public sign-ups are off;
-# synthetic test users are created through the local admin API inside the CI job. Never used for a hosted project.
+# synthetic test users are created through the local admin API inside the CI job. ([auth.email] enable_signup must stay
+# true: in this CLI version it switches the whole email/password provider, including sign-in.) Never used for a hosted project.
 # For detailed configuration reference documentation, visit:
 # https://supabase.com/docs/guides/local-development/cli/config
 # A string used to distinguish different Supabase projects on the same host. Defaults to the
@@ -223,7 +224,7 @@ web3 = 30
 
 [auth.email]
 # Allow/disallow new user signups via email to your project.
-enable_signup = false
+enable_signup = true
 # If enabled, a user will be required to confirm any email change on both the old, and new email
 # addresses. If disabled, only the new email is required to confirm.
 double_confirm_changes = true
