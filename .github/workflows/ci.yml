@@ -1,4 +1,6 @@
 # Pull-request checks only (decision Q3). No deployment of any kind.
+# Actions are pinned by commit SHA and the workflow token is read-only (A34). `pull_request` (never
+# `pull_request_target`), so untrusted PR code never runs with privileges or secrets. No secrets are used.
 # Runs on GitHub-hosted Ubuntu (x64): browsers and Python come from the runner, not the owner's PC.
 name: CI
 
@@ -21,8 +23,10 @@ jobs:
       run:
         working-directory: app
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           cache: npm
@@ -48,11 +52,66 @@ jobs:
     name: V1 regression suite (production index.html)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
       - run: python -m pip install -r tests/requirements.txt
       - name: Install Microsoft Edge for Playwright
         run: python -m playwright install --with-deps msedge
       - run: python -m pytest tests -p no:playwright -q
+
+  database:
+    # M3a (AUTH-11, O3-1): a DISPOSABLE Supabase stack on this runner only (Docker, ports on localhost, thrown away
+    # at the end). Synthetic accounts and data only. Its keys are the stack's local development keys: masked, kept
+    # in the runner's temp folder and never printed, committed or published. No hosted project is involved.
+    name: M3a database (disposable Supabase; migrations, security, sync, parity, storage)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3.2.0
+        with:
+          version: 2.122.1
+      - name: Install app dependencies
+        working-directory: app
+        run: npm ci
+      - name: Start the disposable Supabase stack
+        run: supabase start
+      - name: Reset and replay all migrations on a fresh database
+        run: supabase db reset --local
+      - name: Schema drift check (database vs migrations)
+        run: |
+          supabase db diff --local --schema public,private > "$RUNNER_TEMP/drift.sql"
+          cat "$RUNNER_TEMP/drift.sql"
+          if grep -qiE '^[[:space:]]*(create|alter|drop|grant|revoke|comment)' "$RUNNER_TEMP/drift.sql"; then echo "::error::schema drift"; exit 1; fi
+      - name: Database lint (plpgsql_check)
+        run: supabase db lint --local --schema public,private --level warning --fail-on error
+      - name: Load the disposable stack's local keys (masked)
+        run: |
+          supabase status -o env > "$RUNNER_TEMP/sb.env"
+          for k in ANON_KEY SERVICE_ROLE_KEY PUBLISHABLE_KEY SECRET_KEY JWT_SECRET S3_PROTOCOL_ACCESS_KEY_ID S3_PROTOCOL_ACCESS_KEY_SECRET; do
+            v=$(grep "^$k=" "$RUNNER_TEMP/sb.env" | cut -d= -f2- | tr -d '"')
+            if [ -n "$v" ]; then echo "::add-mask::$v"; fi
+          done
+      - name: Security, sync, concurrency, parity and storage tests
+        working-directory: app
+        run: |
+          set -a; . "$RUNNER_TEMP/sb.env"; set +a
+          npm run test:server
+      - name: Storage measurement
+        if: always()
+        working-directory: app
+        run: cat test-results/m3a-storage.json || echo "no measurement"
+      - name: Stop and discard the stack
+        if: always()
+        run: supabase stop --no-backup

@@ -337,6 +337,27 @@ ChatGPT independently reviewed `M3_PROPOSAL.md` at PR #7 head `9b602f4`. The arc
 - deployment;
 - paid services.
 
+## AUTH-12: M3a review findings F13–F18 (owner + ChatGPT, 2026-12-09)
+
+ChatGPT reviewed PR #8 at `5960e8d`. The M3a architecture is accepted; merge is withheld pending F13–F18:
+- **F13** record schema versions as a client capability;
+- **F14** initial-upload take-over and completion;
+- **F15** the same authorization for direct reads and RPCs;
+- **F16** envelope fingerprint including the acknowledgement boundary;
+- **F17** dependency-aware pull contract;
+- **F18** bounded responses.
+
+**Also required:**
+- verify invariants on supported write paths, and distinguish API guarantees from database-administrator capabilities;
+- explain or fix the lint warnings;
+- confirm SHA-pinned actions, fail-closed privacy checks and no production project or credentials;
+- keep PH-1 and PH-2;
+- keep free-first and device-only photos.
+
+**Storage:** the measured three-year synthetic dataset is the planning baseline; tombstones and processed-operation identities stay permanent; no pruning, no paid storage.
+
+**Resolution:** `M3_PROPOSAL.md` §12. Merging PR #8 and starting M3b still need explicit owner authorization.
+
 ## Open clarifications
 
 | ID | Question | Status |

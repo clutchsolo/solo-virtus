@@ -108,6 +108,8 @@ Derived values (PRs, averages, trends, weekly objectives) are **computed from so
 
 ## 5. Postgres (Supabase) and security
 
+> **Implemented in M3a (PR #8, under review).** Tables, privileges and RPC contracts as built: `M3_PROPOSAL.md` §11. Migrations: `supabase/migrations/`.
+
 - **Tables.** One table per synced entity, with the common columns and `owner_id uuid not null references auth.users`. **Primary key `(owner_id, id)`** (A28): deterministic ids can't collide across accounts, and references resolve only inside the owner's data. The full client row is kept in `data jsonb`; typed key, parent and flag columns are generated from it.
 - **Unique keys [REFINED, AUTH-11]:** exactly the client's unique keys, so the server never refuses data the client accepts:
   - `programs (owner_id, key)`;

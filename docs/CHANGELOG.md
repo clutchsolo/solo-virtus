@@ -2,6 +2,39 @@
 
 ## Unreleased
 
+### V1.2 M3a — follow-up corrections (AUTH-12, PR #8)
+- **F14a:** initialization uploads are bound to the current claim (`p_init_id`); records carry a canonical content hash; completion verifies `table/id/content`; lost acknowledgements are answered only for the completing claim.
+- **F13a/F18a:** final merged records are size-checked and validated on update and delete.
+- **F18b:** pull pages are chosen from stored size metadata before any full record is read.
+- 76 database tests.
+
+### V1.2 M3a — review corrections F13–F18 (AUTH-12, PR #8)
+- **F13:** record schema versions are a per-protocol client capability; no replace, restore or downgrade of newer records by older clients; update and delete merge, and merged updates are validated; `update_required` keeps the op id free.
+- **F14:** initialization claims have an `init_id` and generation; take-over is explicit; stale claims can't upload or complete; completion requires the exact declared snapshot (count + digest) and waits for in-flight uploads.
+- **F15:** read policies also require the allowlist (`sv_auth.is_allowed()`); revocation stops direct reads and every RPC.
+- **F16:** the envelope fingerprint includes `local_revision` (which must equal `payload.revision`).
+- **F17:** within a transaction, live rows come parents-first and tombstones children-first; contract fixtures; M3c client contract documented.
+- **F18:** 1.5 MiB record limit, 2 MiB page byte budget, actionable `record_too_large`; large-program and full-download measurements.
+- Lint: 0 warnings (explicit casts). 68 database tests.
+
+### V1.2 M3a — database security and sync server (AUTH-11, PR #8, under review)
+- **Supabase migrations:**
+  - owner-scoped tables with generated key/parent columns;
+  - triggers for revision/txid, no hard deletes, immutability, lock-based dependency integrity and audit history;
+  - forced RLS with select-only API access;
+  - private bookkeeping.
+- **Validation:** structure from JSON Schemas generated from the client zod schemas (drift-tested), plus SQL for dates, trimmed names, program rules, canonical JSON, SHA-256 and UUID v5.
+- **Protocol-1 RPCs:** device registration, account status, initial-upload coordination, idempotent apply with immutable envelopes, the watermark pull with HMAC-signed tokens, acknowledgement, manifest.
+- **CI:** a new `database` job on a disposable Supabase stack runs 53 tests:
+  - privileges and isolation (two allowed accounts, one unauthorized account, anonymous);
+  - mutation semantics;
+  - overlapping-transaction concurrency;
+  - watermark convergence;
+  - client/server parity;
+  - Profile A storage: 43 MB for 3 years.
+- **CI hardening (A34):** all actions pinned by SHA; `persist-credentials: false`; `.gitignore` tracks only `supabase/migrations/*.sql` (dumps stay ignored).
+- **Phone-test helper:** the one-time certificate server now always exits on its own (it intermittently hung in Linux CI).
+
 ### M3 design approved with A25–A34; M3a authorized (AUTH-11)
 - `M3_PROPOSAL.md` §10 adds the binding refinements:
   - watermark state feed with server-signed boundaries;

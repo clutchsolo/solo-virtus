@@ -23,7 +23,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['scripts/**', 'e2e/**', '*.config.{js,ts}'],
+    files: ['scripts/**', 'e2e/**', 'server-tests/**', '*.config.{js,ts}'],
     languageOptions: { globals: { ...globals.node } },
   },
 );
