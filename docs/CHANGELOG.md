@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### M3a merged; M3b plan (AUTH-13)
+- **PR #8 merged** at reviewed head `0cf7c67` → `42745ec`. V1.1 is unchanged, and nothing is deployed.
+- Accepted limitations L-1…L-9 recorded in DECISIONS.
+- **New `docs/M3B_PLAN.md`** (proposed):
+  - owner steps for a free `solo-virtus-dev` project (no secrets in chat);
+  - authentication with `@supabase/supabase-js` 2.119.2, lazy-loaded;
+  - explicit binding with locks that feature flags can't open;
+  - interface, M3c handoff, acceptance tests B1–B15/D1–D3/P1–P5, owner decisions OB-1…OB-7.
+
 ### V1.2 M3a — follow-up corrections (AUTH-12, PR #8)
 - **F14a:** initialization uploads are bound to the current claim (`p_init_id`); records carry a canonical content hash; completion verifies `table/id/content`; lost acknowledgements are answered only for the completing claim.
 - **F13a/F18a:** final merged records are size-checked and validated on update and delete.

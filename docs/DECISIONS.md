@@ -358,6 +358,38 @@ ChatGPT reviewed PR #8 at `5960e8d`. The M3a architecture is accepted; merge is 
 
 **Resolution:** `M3_PROPOSAL.md` §12. Merging PR #8 and starting M3b still need explicit owner authorization.
 
+## AUTH-13: M3a final acceptance and merge; M3b preparation (owner + ChatGPT, 2026-12-09)
+
+ChatGPT inspected PR #8 at `0cf7c67` and accepted F14a, F13a, F18a, F18b, the F15 verification, 76/76 database tests, clean lint and the three green CI jobs. No further M3a round.
+
+**Merged:** PR #8 at `0cf7c67` → **`42745ec`** (parents `27e13cd` + `0cf7c67`; tree identical). After the Pages build, live V1.1 still matches `bca168e`, and no V1.2 build is published (`/app/dist/` is 404). Pages serves the repository tree, so `supabase/` migrations and the CI-only config are publicly readable there: they contain no secrets.
+
+**Accepted limitations:**
+
+| ID | Limitation |
+|---|---|
+| L-1 | Server memory not independently profiled; the metadata-first pull bounds the selected record payloads, not all PostgreSQL process memory |
+| L-2 | Three-year synthetic upload takes about 50 s in CI; three-year storage is about 44 MB |
+| L-3 | Hosted and physical-device performance unmeasured |
+| L-4 | Long-running transactions can delay the watermark (never lose data) |
+| L-5 | Cross-batch deadlocks need safe client retries |
+| L-6 | Cross-transaction dependency order needs durable client reconciliation (M3c) |
+| L-7 | The privileged database operator is trusted |
+| L-8 | Hosted Security Advisor checks pending (M3b development project) |
+| L-9 | PH-1 and PH-2 mandatory before the phone helper is reused |
+
+Tombstones and processed-operation identities stay permanent. No pruning, streaming infrastructure or paid services.
+
+**M3b:** planning authorized (`M3B_PLAN.md`). Not yet authorized:
+- creating or configuring the development project;
+- hosted migrations;
+- M3b code;
+- M3c/M3d;
+- production;
+- real data;
+- installs;
+- deployment.
+
 ## Open clarifications
 
 | ID | Question | Status |
