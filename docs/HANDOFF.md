@@ -1,6 +1,6 @@
 # Handoff
 
-_Last updated: 2026-12-09 by Claude Code. **M1** `64011cd`. **M2a** merged `68f2ffb` (AUTH-6). **M2b merged `eb9b233`** (PR #6 at reviewed head `3bf1a2b`, AUTH-10), after review corrections F7–F12 (AUTH-8) and iPhone acceptance 15/15, owner-reported (AUTH-9). **M3 planning** is on branch `docs/m3-planning` (`M3_PROPOSAL.md`), awaiting independent review. **No M3 implementation is authorized.** The V1.2 app is not deployed._
+_Last updated: 2026-12-09 by Claude Code. **M1** `64011cd`. **M2a** merged `68f2ffb` (AUTH-6). **M2b merged `eb9b233`** (PR #6 at reviewed head `3bf1a2b`, AUTH-10), after review corrections F7–F12 (AUTH-8) and iPhone acceptance 15/15, owner-reported (AUTH-9). **M3 design approved with A25–A34 (AUTH-11)**; **M3a (server only) authorized**, M3b–M3d not yet. The V1.2 app is not deployed._
 
 ## Current state
 
@@ -16,7 +16,7 @@ _Last updated: 2026-12-09 by Claude Code. **M1** `64011cd`. **M2a** merged `68f2
 | V1.1 phone acceptance | **All 11 tests passed, owner-reported** (D27) |
 | Production artwork | Four concepts approved, kept in the external private directory. **Not integrated** (D28). |
 | GitHub Pages side effect | Pages serves `main`'s whole tree, so `/solo-virtus/app/` returns the **unbuilt** `app/index.html` (blank page, no working app, no private data). Source was already public on GitHub. Decision O-9 in `M2_PROPOSAL.md`. |
-| **M3** | **Planning only** (AUTH-10): `M3_PROPOSAL.md` on `docs/m3-planning`. Environment: Windows 11 Home ARM64, hypervisor present, **no WSL, Docker or Supabase CLI**. |
+| **M3** | **Design approved (AUTH-11, A25–A34); M3a authorized.** `M3_PROPOSAL.md`. Environment: Windows 11 Home ARM64, hypervisor present, **no WSL, Docker or Supabase CLI**. |
 | Supabase / Garmin | Not configured / no credentials |
 
 ## M1: what exists (`app/`)
@@ -312,7 +312,8 @@ Screenshots (synthetic clock, empty state): `docs/screenshots/m1/`, including th
 - **Accepted debt and phone-helper follow-ups:** TD-1…TD-10 and PH-1…PH-4 in `DECISIONS.md` (AUTH-10).
 
 ## Next steps
-1. ChatGPT independently reviews `M3_PROPOSAL.md` (branch `docs/m3-planning`).
-2. The owner decides O3-1…O3-10 and authorizes (or not) **M3a** only.
-3. Before the phone-test helper is used again: PH-1, PH-2 and PH-4 (AUTH-10).
-4. Importing the owner's real V1 backup still needs separate explicit authorization (not done).
+1. Merge the M3 planning PR #7 after privacy checks and both CI jobs pass (AUTH-11).
+2. Implement **M3a only** on its own branch, with disposable Supabase in CI; open a PR for independent review. Don't merge it.
+3. M3b (with the owner creating the free development project) needs its own authorization.
+4. Before the phone-test helper is used again: PH-1, PH-2 and PH-4 (AUTH-10).
+5. Importing the owner's real V1 backup still needs separate explicit authorization (not done).

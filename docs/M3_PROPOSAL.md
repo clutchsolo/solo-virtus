@@ -1,6 +1,6 @@
 # M3 Proposal — Authentication, database security and synchronization
 
-_Status: **PROPOSED (AUTH-10 planning only, 2026-12-09).** No M3 application code, software installation, system change or external resource is authorized. Each stage below needs its own owner authorization after ChatGPT's independent review._
+_Status: **APPROVED with refinements A25–A34 (AUTH-11, 2026-12-09).** Owner decisions O3-1…O3-10 approved. **Only M3a** (server side, disposable CI databases) is authorized; M3b–M3d each need their own authorization. Where this document and older text in `ARCHITECTURE.md` §5–§6 or `DATABASE_SCHEMA.md` §5–§6 differ, **§10 (refinements) wins**, then the rest of this document._
 
 **IDs:** D5, D6, D12, D13, D14, D17, D29–D32, A3, A4, A7, A8, A15, A17, A19, A21–A24, O-1, O-5, AUTH-8 (F7, F9, F10). Builds on `ARCHITECTURE.md` §5–§6 and `DATABASE_SCHEMA.md` §2–§6, which already describe the proposed sync design. This document reconciles them with what M2 actually built, and turns them into stages with tests.
 
@@ -12,7 +12,7 @@ _Status: **PROPOSED (AUTH-10 planning only, 2026-12-09).** No M3 application cod
 
 | Stage | What it delivers | Runs against |
 |---|---|---|
-| **M3a** Development environment and database security | Versioned SQL migrations, the remote schema, RLS, revoked table writes, the sync RPCs, server-side validation, the commit-ordered change feed, two-account isolation tests | A throwaway Supabase stack **inside GitHub Actions** (no installation on this computer) |
+| **M3a** Development environment and database security | Versioned SQL migrations, the remote schema, RLS, revoked table writes, the sync RPCs, server-side validation, the watermark-based change feed (A25), two-authorized-account isolation tests (A28) | A throwaway Supabase stack **inside GitHub Actions** (no installation on this computer) |
 | **M3b** Authentication and explicit account binding | Email/password sign-in, session persistence and expiry, password recovery, explicit binding of a local profile to an account, sign-out and "sign out and erase" with unsynced-data protection | CI stack + a **separate free development project** (synthetic) |
 | **M3c** Synchronization engine | Push (outbox → `apply_changes`), pull (change feed), conflicts, tombstones, initial upload and download, recovery after interruption, multi-tab coordination, a minimal Sync status screen | CI stack + development project |
 | **M3d** Cross-device integration and physical acceptance | Two real devices (this computer + the iPhone) on the development project with synthetic accounts; release checklist for production configuration | Development project |
@@ -30,7 +30,7 @@ The design keeps everything M2 guarantees: local-first logging, atomic local wri
 | **D6** no app lock yet; isolation ≠ encryption | No PIN/lock. Wording says browser data is **not encrypted by SOLO Virtus** (ARCHITECTURE §6) |
 | **D12** prefer local Supabase if this PC supports it; never install Docker automatically | Assessed read-only (§2). Docker/WSL aren't installed, so the plan uses a throwaway stack **in CI** plus a free development project, and keeps local Docker as an optional, separately approved path |
 | **D13** existing project only after tests and approval; re-verify free tier | Out of M3 scope. Free-tier facts re-verified on 2026-12-09 (§3) and re-checked again before the D13 gate |
-| **A3** lossless, commit-ordered feed; no timestamp overlap | `xid8` transaction-ID watermark (§4.4.3). **No timestamps and no sequence numbers allocated before commit** are used for ordering |
+| **A3** lossless feed; no timestamp overlap | A **transaction-watermark-based state feed** (`xid8`; §4.4.3 and A25 in §10). It converges each device to the current server state; it is **not** a log of every intermediate event. **No timestamps and no sequence numbers allocated before commit** are used |
 | **A4** offline use vs deliberate sign-out | Expired-but-stored session keeps working offline; after deliberate sign-out the bound profiles stay locked until the same account signs in again (§4.2) |
 | **A7 / D29–D32** photos | Photo sync stays **deferred**. Photo bytes and photo metadata stay on the device in M3 (decision O3-4); backups still include them |
 | **A8** RLS, two-account tests, no privileged keys in the client | Every table has RLS; table writes are revoked; RPCs check ownership; secret keys never in the browser, repo, logs or build; isolation tests with two synthetic accounts (§5, §7) |
@@ -98,7 +98,7 @@ Checked with read-only commands only; nothing was installed or changed.
 |---|---|---|
 | Database rows after uploading 3 years of history | about 21,000 rows; at ≈ 1 KB per row including indexes ≈ **20–30 MB** | ≈ 5 % of 500 MB |
 | Growth per year | ≈ 7,000 rows ≈ **7–10 MB** | ≈ 2 % per year |
-| Idempotency records (`processed_ops`) | one per pushed op, pruned after 180 days ≈ **≤ 5 MB** | ≈ 1 % |
+| Idempotency records (`processed_ops`) | one per pushed op, **kept indefinitely in M3 (A26)**; measured in M3a | small; see M3a measurements |
 | Download of full history to a new device | ≈ **10–25 MB** of JSON, once per device | ≈ 0.5 % of monthly egress |
 | Daily sync | a few KB to a few hundred KB | negligible |
 | Photos | **0**: photo sync deferred | — |
@@ -181,7 +181,7 @@ Row-size figures are estimates **[UNVERIFIED]**; M3a measures real sizes on the 
 - **Checks:** the Supabase security advisor/linter runs clean in CI **[tool availability to confirm in M3a]**.
 
 #### 4.3.4 Server-side validation (no prescriptions encoded)
-- **Constraints:** types, enums, `local_date` format, finite and non-negative physical values, required fields and string lengths mirror the zod schemas (`backupSchemas.ts`). Foreign keys are composite `(owner_id, id)`, so a row can only reference rows of the same owner. Unique keys follow `DATABASE_SCHEMA.md` §5.
+- **Constraints:** types, enums, `local_date` format, finite and non-negative physical values, required fields and string lengths mirror the zod schemas (`backupSchemas.ts`). Keys are owner-scoped `(owner_id, id)`, so a reference only resolves among the caller's own rows. Parent checks are lock-based triggers rather than plain foreign keys, because tombstones may legitimately point at a parent the server never had, as they can on the client (§10.5). Unique keys follow `DATABASE_SCHEMA.md` §5.
 - **Program versions:**
   - stored as the exact canonical text;
   - the server checks `sha256(content) = content_sha256` and that the id matches the deterministic id;
@@ -202,7 +202,7 @@ Row-size figures are estimates **[UNVERIFIED]**; M3a measures real sizes on the 
 - The local `revision` stays as the local history counter. **Compare-and-set against the server always uses `server_revision`.**
 
 #### 4.4.2 Push (atomic local writes, idempotent mutations)
-1. **Batching:** the outbox is read in order. Several pending ops for the same row are **coalesced** into one push of the row's current state; its `op_id` is the newest op's id, so a retry sends the same id. At most one in-flight op per row.
+1. **Batching:** the outbox is read in order. Several pending **ordinary edits** of the same row may be coalesced into one push of the row's current state. Deletes, undeletes, replacements and immutable-history ops are never merged in a way that changes their meaning (A27). **Once selected for sending, the op is frozen as an immutable envelope** (A27, §10): op id, table, row id, op type, base server revision, canonical payload, payload hash and the local revision it covers. Retries resend exactly that envelope; later edits stay separate pending work. At most one in-flight op per row.
 2. **Per op on the server** (`apply_changes`, savepoint per op):
    - If `processed_ops(owner, op_id)` exists: return the stored result. If the same `op_id` arrives with a **different payload hash**, refuse it as a client bug.
    - Otherwise compare-and-set: apply only if `revision = base_server_revision`, or if the row is absent and the base is null.
@@ -210,7 +210,7 @@ Row-size figures are estimates **[UNVERIFIED]**; M3a measures real sizes on the 
 3. **Results** are matched by `op_id`, so out-of-order responses don't matter. In one local transaction: `server_revision = max(known, returned)` and the outbox entries for that row up to the pushed one are removed. Edits made while the push was in flight stay in the outbox.
 4. **Errors:** network errors retry with backoff (≤ 5 min). Validation errors move the op to a visible failed list. Nothing is dropped.
 
-#### 4.4.3 Pull: commit-ordered change feed (A3)
+#### 4.4.3 Pull: transaction-watermark state feed (A3, A25)
 - Every row carries `txid xid8`. The pull session takes a watermark `W = pg_snapshot_xmin(pg_current_snapshot())`. Every transaction with an id below `W` has finished.
 - It returns rows with `since ≤ txid < W` ordered by `(txid, table, id)`, in pages. `W` is fixed for the session; `cursor = W` is stored **only after all pages are applied**, each page in one local transaction.
 - **Why it's lossless:** a transaction still running when `W` is taken has an id ≥ `W`, so it's included by the next pull. This is the approved design in `ARCHITECTURE.md` §5.3.
@@ -226,7 +226,7 @@ Row-size figures are estimates **[UNVERIFIED]**; M3a measures real sizes on the 
 #### 4.4.4 Conflicts and revisions
 | Case | Handling |
 |---|---|
-| Same row edited on two devices | Server refuses the stale write → `conflict` with the server row. The client keeps both versions in `sync_conflicts` and shows a review item: keep server, keep mine (re-pushed against the new server revision), or edit. Settings/preferences: newer field wins, other value logged. |
+| Same row edited on two devices | Server refuses the stale write → `conflict` with the server row. The client keeps both versions in `sync_conflicts` and shows a review item: keep server, keep mine (re-pushed against the new server revision), or edit. Settings/preferences: decided by server revisions and per-field rules, **never by client clocks**; the other value is logged. Protected training records keep both versions until resolved. |
 | Same unique key created on two devices offline (e.g. two check-ins for one date) | Server unique violation → `duplicate-key` conflict, shown for review; never auto-deleted |
 | Edit vs delete | Delete is a tombstone with a base revision, so either order conflicts. For protected data (completed sessions, sets, activities) the default is **keep and ask** |
 | Separate additions | Separate rows; no conflict |
@@ -404,3 +404,144 @@ Row-size figures are estimates **[UNVERIFIED]**; M3a measures real sizes on the 
 
 ## 9. Not in M3
 Garmin, photo sync, the service worker and installed-PWA behaviour (M7), real owner data import, production Supabase configuration, deployment, paid services, an app lock (D6), and push notifications.
+
+## 10. AUTH-11 refinements (A25–A34) and the M3a server contract
+
+These refinements are binding. They supersede any earlier wording above or in `ARCHITECTURE.md`/`DATABASE_SCHEMA.md`.
+
+### 10.1 Watermark-based state synchronization (A25)
+- **What it is:** a *state* feed. Each pull returns the **current** version of every row changed since the device's last acknowledged watermark. A row changed three times between pulls is returned once, in its latest state. Intermediate versions are not part of the feed. Where history matters, it's kept separately and immutably: the client's `record_revisions`, and the server's `private.row_history` for completed training records (O3-6).
+- **Watermark:** `W = pg_snapshot_xmin(pg_current_snapshot())`. Every transaction id below `W` has finished. A pull session returns rows with `since ≤ txid < W`.
+- **Why nothing is missed:**
+  - a transaction still running, or one that has **not yet acquired a transaction id**, will get an id ≥ `W`;
+  - a row rewritten during the session gets a new `txid` ≥ `W`;
+  - either way, the next session (from `since = W`) returns it. Rows written together in one transaction share a `txid`.
+- **Server-issued, protected boundaries:**
+  - The first page is accepted only if `since` is `0` or ≤ the device's **acknowledged** cursor, which the server stores per device.
+  - `W` and the page position are carried in an HMAC-signed page token (server-held secret), so a client can't invent a future watermark or skip a page boundary.
+  - The final page returns a signed acknowledgement token. `ack_pull` advances the device cursor only to that `W`, and never beyond the current watermark.
+  - Arbitrary future cursors are refused.
+- **Stable pagination key:** `(txid, table, id)`.
+- **Full reconciliation** after cursor loss: pull from `0`, or page the manifest.
+- **Tests (M3a, two or more real connections):**
+  - a lower xid commits after a higher one;
+  - a long transaction holds `W`;
+  - a transaction without an xid at `W` time writes later;
+  - several rows in one transaction;
+  - a row or tombstone updated between pages;
+  - concurrent push during a pull;
+  - an interrupted session (no ack) is repeated safely;
+  - forged or future tokens are refused;
+  - randomized convergence: the final client state equals the server state.
+
+### 10.2 Idempotency (A26)
+- `private.processed_ops(owner_id, op_id)` is **kept indefinitely in M3**. Pruning needs a separate, approved protocol after measured costs.
+- Each op first inserts its op id and server-computed payload hash, then applies, then stores the result, **all in one transaction**. A concurrent duplicate waits on the unique key and then returns the stored result.
+- A reused op id with a different payload hash is refused.
+- **Tests:**
+  - concurrent duplicate;
+  - retry after commit without acknowledgement;
+  - different hash;
+  - replay after delete and explicit undelete;
+  - replay of an interrupted initial upload (deterministic ids).
+
+### 10.3 Immutable mutation envelopes (A27)
+- **Envelope:** `{op_id, table, row_id, op, base_revision, payload, payload_hash, local_revision}`.
+- **Op types:** `insert`, `update` (allowed fields only), `delete` (tombstone), `undelete` (explicit restore), `replace` (whole-row replacement for restore/conflict resolution; never for immutable tables).
+- **Payload hash:** the client's hash must equal the server's SHA-256 of the canonical envelope, which catches serialization drift.
+- **Client behaviour (M3c):**
+  - an acknowledgement removes only the outbox entries covered by that envelope (`local_revision` boundary);
+  - edits made while it is in flight stay pending.
+
+### 10.4 Account isolation (A28)
+- **Production** stays single-owner. Tests use **two authorized synthetic accounts with separate data**, plus a **third authenticated but unauthorized** account, plus **anonymous** access.
+- **Covered:**
+  - direct table reads and writes;
+  - every exposed RPC and function grant;
+  - forged owner ids;
+  - references to another account's ids;
+  - conflict responses, manifest and feed contents;
+  - device registration and ownership.
+- **Ownership is part of every key.** Primary keys are `(owner_id, id)`, so deterministic ids can't collide across accounts and a reference can only resolve inside the caller's own data.
+- **Privileged functions:**
+  - `security definer` functions are owned by the migration role, use `search_path = ''` and fully qualified names, and check the caller explicitly;
+  - they never rely on RLS (their owner bypasses RLS, which the tests report);
+  - RLS is enabled and forced on every exposed table.
+
+### 10.5 Concurrent dependency integrity (A29)
+- **Enforced by triggers** that run on every write path:
+  - a live child locks its parent (`FOR SHARE`) and requires it to be live;
+  - tombstoning a parent locks it (`FOR NO KEY UPDATE`) and requires no live children.
+- **Why this is race-free:** the two locks conflict, so overlapping transactions serialize. Under READ COMMITTED, the later one re-reads the committed state and refuses.
+- **Lock order:** parent before child within an op; ops in the client's causal order. A deadlock aborts one transaction, which retries idempotently.
+- **Unique logical keys** are database unique constraints.
+- **Program versions** can never be deleted, so a session's version reference can't dangle.
+- **Tests:** overlapping transactions on separate connections, for every pairing listed in A29.
+
+### 10.6 Durable handling of pulled conflicts (A30, client, M3c)
+- Before the cursor advances, every pulled row must be applied, **or** stored durably in `sync_deferred`/`sync_conflicts` with both versions (tombstones included), in the same local transaction as the page.
+- Applying remote rows writes history but **no outbox entry**, so there are no echo pushes.
+- **Tests:** interruption between page and cursor; pending edits; server deletes; resolution.
+
+### 10.7 Authentication states (A31, client, M3b)
+| State | Behaviour |
+|---|---|
+| Offline with a stored session | Bound profile opens; logging works; sync paused |
+| Expired access token | Same; sync resumes after refresh |
+| Revoked refresh token | Sync stops; data kept; sign-in requested |
+| Deliberate local sign-out | Bound profiles locked until the same account signs in |
+| Global sign-out | Other devices lose sync on their next refresh. **It can't immediately cut off a disconnected device**, and already-issued access tokens stay valid until they expire (≤ 1 h) |
+| Account switching | Profiles bound to the other account stay locked; never opened, uploaded or merged |
+| Sync disabled | Bound profile stays usable locally; outbox grows |
+| Auth feature flag off | **Signed-out bound profiles stay locked.** The flag never unlocks them; only unbound profiles are usable |
+
+Locking is not encryption, and it doesn't protect against anyone with full access to the browser's storage. Auth failures never erase data. Password recovery is verified with Safari's actual flow before production.
+
+### 10.8 Account initialization (A32)
+- **Server state** `private.account_init`, per account: `empty → initializing(device, started_at) → initialized`.
+  - `begin_initial_upload` atomically claims `empty`. A second device gets `in_progress_elsewhere`, or `has_data` if the account is already initialized.
+  - `complete_initial_upload` finishes it.
+  - A claim that has stalled can be taken over only explicitly.
+- **Client states (M3c):** bound-not-uploaded, uploading, downloading, interrupted, initialized, initialization-conflict.
+- **Pre-binding outbox entries** are removed only after the server confirms the matching rows. Edits made during the upload stay pending.
+- **Tests:** interruption at each boundary; two devices initializing at once.
+
+### 10.9 Protocol and schema compatibility (A33)
+- **Every RPC** takes `p_protocol`.
+  - The server keeps `min_supported` and `current` (protocol **1**) and refuses anything outside that range with `update_required`, **before** any mutation.
+  - Rows must carry a supported `schema_version` (currently `{1}`).
+- **`update` ops** only touch allowed fields, so unknown fields stored by a newer client are kept. **`replace`** is refused when the stored row has a newer `schema_version` than the client supports.
+- **Ordering:** server migrations are additive and deployed **before** a client that needs them. The minimum client version is raised only by a migration.
+- **Outdated clients** are told `update_required`. Their local data and pending ops are kept, never discarded.
+
+### 10.10 Fail-closed privacy and CI (A34)
+- **Locally:** `npm run privacy` (path, fixture, deny-list **and secret-pattern** scan) runs **before** every commit and push, chained so that a finding stops the operation.
+- **In CI:** the same scan runs independently.
+- **Secret patterns** are precise, not broad:
+  - JWTs;
+  - `sb_secret_` keys;
+  - Supabase project URLs (`<ref>.supabase.co`, not `supabase.com` documentation links);
+  - private keys;
+  - cloud and GitHub tokens.
+
+  There is no blanket suppression. Any exclusion must be narrow and documented in the script.
+- **Workflows:**
+  - every action pinned by commit SHA;
+  - `contents: read` only;
+  - no production secrets;
+  - `pull_request` (not `pull_request_target`);
+  - the disposable Supabase stack's local keys exist only inside the job and are never committed, logged or published;
+  - no service is exposed publicly.
+
+### 10.11 Other clarifications
+- **Conflict resolution** never uses client wall clocks alone (revisions or per-field rules).
+- **Server validation:**
+  - **Row structure:** checked against JSON Schemas **generated from the client's zod schemas** (`pg_jsonschema`; single source of truth, with a drift test).
+  - **Rules JSON Schema can't express** (real dates and timestamps; table update rules; snapshot/version match) are written in SQL.
+  - **Program content:** structure from the generated schema, plus an SQL port of the program cross-reference rules. The server **recomputes** the canonical JSON, SHA-256 and UUID v5 itself.
+  - **Parity tests** compare the client and server verdicts and canonical outputs on valid and adversarial fixtures (Unicode, escapes, numbers, dates, ids).
+- **Backup and restore:** all M2b safeguards are kept. Replace on a bound profile explains that deletions reach other devices. Provenance never grants account authority. Remote changes invalidate an open restore preview (the change counter moves).
+- **Storage:** measured in M3a with the three-year Profile A fixture, including:
+  - tables, indexes and tombstones;
+  - idempotency records, audit history and sync bookkeeping;
+  - repeated edits.

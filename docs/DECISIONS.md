@@ -282,6 +282,61 @@ ChatGPT independently reviewed the updated PR #6, including the phone-test helpe
 - deployment;
 - paid services.
 
+## AUTH-11: M3 architecture approval and M3a authorization (owner + ChatGPT, 2026-12-09)
+
+ChatGPT independently reviewed `M3_PROPOSAL.md` at PR #7 head `9b602f4`. The architecture and the four-stage sequence are accepted with the refinements below. M2b is accepted as complete at `eb9b233`.
+
+**Owner decisions approved:**
+- **O3-1:** disposable Supabase in GitHub Actions for database tests.
+- **O3-2:** a free development project at M3b, **created by the owner then, not now**.
+- **O3-3:** single-owner production, public sign-ups disabled, synthetic development accounts.
+- **O3-4:** photos device-only.
+- **O3-5:** local and global sign-out, clearly explained.
+- **O3-6:** server audit history for completed training records.
+- **O3-7:** tombstones kept indefinitely in M3.
+- **O3-8:** server validation mirrors the client schemas, proven by parity tests.
+- **O3-9:** no local Docker/WSL.
+- **O3-10:** production configuration needs separate authorization after M3d.
+
+**Amendments A25–A34** (full text: `M3_PROPOSAL.md` §10):
+
+| ID | Amendment |
+|---|---|
+| A25 | Lossless **watermark-based state** sync (not a literal event log); server-protected watermark and page boundaries; stable keys; convergence proven by tests; history kept separately where needed |
+| A26 | Idempotency records kept indefinitely in M3; atomic check-and-apply; replay tests including after the retention period |
+| A27 | Immutable in-flight mutation envelopes; acknowledgements remove only what they cover; deletes, undeletes and immutable-history ops never merged in ways that change meaning |
+| A28 | Isolation tests with two authorized accounts, an unauthorized authenticated account and anonymous access; privileged functions check ownership explicitly |
+| A29 | Transaction-safe dependency integrity (locking, constraints), tested with overlapping transactions |
+| A30 | Pulled rows are never skipped: applied or stored durably before the cursor advances; no echo mutations |
+| A31 | Distinct authentication and sign-out states; feature flags never unlock signed-out profiles; honest limits of global sign-out; no data erased on auth failure |
+| A32 | Durable initialization states with server-side coordination; no simultaneous independent initialization |
+| A33 | Versioned sync protocol; unsupported versions refused before mutation; old clients can't overwrite fields they don't understand |
+| A34 | Fail-closed privacy and secret scans before commit/push and in CI; SHA-pinned actions; minimal permissions; no production secrets |
+
+**Clarifications:**
+- No client-clock conflict wins.
+- Program structure is validated on the server, not just hashes.
+- Client and server must agree on canonical JSON, Unicode, UUIDs, dates and numbers.
+- M2b backup safeguards are kept.
+- Storage is measured with Profile A.
+
+**Process correction (A34):** the AUTH-10 privacy scan ran after the push. It found only false positives (documentation links and a prose keyword), but the workflow was wrong. Scans now run before commit and push and stop on findings.
+
+**Authorized:** finishing these planning documents; merging PR #7 after privacy checks and both CI jobs pass; **implementing M3a only** (disposable CI databases, synthetic data).
+
+**Not authorized:**
+- merging M3a;
+- M3b–M3d;
+- creating or connecting any Supabase project;
+- installing Docker or WSL;
+- system or network changes;
+- real data;
+- credentials;
+- Garmin;
+- photo sync;
+- deployment;
+- paid services.
+
 ## Open clarifications
 
 | ID | Question | Status |

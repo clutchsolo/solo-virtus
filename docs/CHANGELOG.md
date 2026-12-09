@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### M3 design approved with A25–A34; M3a authorized (AUTH-11)
+- `M3_PROPOSAL.md` §10 adds the binding refinements:
+  - watermark state feed with server-signed boundaries;
+  - indefinite idempotency records;
+  - immutable envelopes;
+  - two-authorized-account isolation;
+  - lock-based dependency integrity;
+  - durable pulled conflicts;
+  - authentication states;
+  - initialization coordination;
+  - protocol versioning;
+  - fail-closed scans.
+- Contradictions in ARCHITECTURE and DATABASE_SCHEMA resolved: no client-clock conflict wins; tombstones and idempotency records kept indefinitely in M3; owner-scoped primary keys; unique keys equal to the client's.
+- **`npm run privacy` now also scans tracked files for secret patterns** and fails closed. It runs before commit and push, and in CI.
+
 ### M2b merged; M3 planning (AUTH-10)
 - **PR #6 merged** at reviewed head `3bf1a2b` → `eb9b233`. V1.1 is unchanged (the live file matches `bca168e`), and no V1.2 build is deployed.
 - **Accepted debt TD-1…TD-10** and phone-helper follow-ups PH-1…PH-4 recorded in DECISIONS.

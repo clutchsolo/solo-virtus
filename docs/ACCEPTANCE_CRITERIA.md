@@ -147,3 +147,30 @@ Equality is **logical** (records and blobs), never physical IndexedDB bytes.
 - Unit, end-to-end, accessibility and V1 regression results: `HANDOFF.md`.
 - Manual review of the axe "incomplete" items, and accessibility limitations: `M1_ACCESSIBILITY_REVIEW.md`.
 - No WCAG compliance claim is made from automated scans.
+
+## M3a — database security and sync server (AUTH-11)
+
+All run in a disposable Supabase stack inside GitHub Actions, with synthetic data only.
+
+- [ ] Fresh migration succeeds; reset/replay succeeds; no schema drift; generated validation schemas match the client's zod schemas.
+- [ ] Privileges and RLS:
+  - RLS enabled and forced on every exposed table;
+  - no direct writes for `anon` or `authenticated`;
+  - `private` schema unreachable;
+  - every RPC's execute grant is checked.
+- [ ] Accounts: two authorized synthetic accounts, one authenticated but unauthorized account, and anonymous access, covering:
+  - reads, writes and every RPC;
+  - forged owner ids and cross-account references;
+  - feed and manifest contents;
+  - devices.
+- [ ] Client/server validation parity on valid and adversarial fixtures, including program content, canonical JSON, hashes and UUID v5.
+- [ ] Concurrent transactions (separate connections):
+  - watermark and pagination convergence;
+  - idempotency and replay;
+  - dependency integrity;
+  - stale-revision conflicts.
+- [ ] Tombstones and explicit undelete; immutable program versions, prescription snapshots and append-only logs; audit history for completed training records.
+- [ ] Unsupported protocol and schema versions refused before any mutation.
+- [ ] Measured database size for Profile A with repeated edits, tombstones and bookkeeping.
+- [ ] Security advisor or equivalent lint results reported.
+- [ ] M1/M2 regression tests, the V1 suite, privacy and secret scans, dependency audit, CI, and the production V1.1 check.

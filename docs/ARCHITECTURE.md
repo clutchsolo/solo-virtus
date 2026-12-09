@@ -112,7 +112,9 @@ Rules:
   **An incompatible database is never reset, deleted or overwritten automatically.**
 - **Upgrades** run in IndexedDB's version-change transaction. A failed or interrupted upgrade leaves the previous version intact.
 
-## 5. Synchronization [PROPOSED, to be proven by M3 tests] (A3)
+## 5. Synchronization [APPROVED design, AUTH-11; to be proven by M3 tests] (A3)
+
+> **Refined by AUTH-11 (A25–A34).** The binding version is `M3_PROPOSAL.md` §10. Where this section is less precise, §10 wins.
 
 ### 5.1 Goals
 - No update is ever skipped. Duplicates are harmless.
@@ -135,7 +137,7 @@ Rules:
    - At most one in-flight op per record.
 5. **Retry policy.** Network errors use exponential backoff up to 5 min. Validation errors move the entry to `outbox_failed`, shown in Settings → Sync.
 
-### 5.3 Read path: commit-ordered change feed (pull)
+### 5.3 Read path: transaction-watermark state feed (pull; A25)
 
 Every synced row carries `txid xid8`: the ID of the transaction that last wrote it, set by a trigger.
 
@@ -152,19 +154,19 @@ Every synced row carries `txid xid8`: the ID of the transaction that last wrote 
   - `xid8` is 64-bit, so there's no wraparound.
   - Requires PostgreSQL ≥ 13. Supabase runs newer versions **[UNVERIFIED for the owner project until M3]**.
 - **Optional real-time.** Supabase Realtime may be added later only as a "something changed, pull now" hint. It is never the source of truth, because messages sent while a device is offline are not replayed.
-- **Pull while unpushed.** A pulled row that has a pending local outbox entry doesn't overwrite the local row. The push resolves it first, either applied or as a conflict.
+- **Pull while unpushed (A30).** A pulled row that has a pending local outbox entry doesn't overwrite the local row, but it is **never skipped**: it's stored durably (deferred or conflict store, both versions) in the same transaction as the page, before the cursor moves. Applying remote rows creates no outbox entries.
 
 ### 5.4 Conflicts
 
 | Case | Handling |
 |---|---|
-| Concurrent edit of the same row | Server rejects the stale write. The client stores both versions in `conflict_log` and shows a review item. Settings/preferences: newer field wins, and the other value is kept in the log. |
+| Concurrent edit of the same row | Server rejects the stale write. The client stores both versions in `conflict_log` and shows a review item. Settings/preferences: decided by server revisions and per-field rules, never by client clocks; the other value is kept in the log. |
 | Separate additions (sets, meal logs, activities, photos) | Separate rows, so they never conflict |
 | **Edit vs delete** | Delete is a soft delete (`deleted_at`) with `base_revision`. Either order produces a conflict. For protected data (completed sessions, sets, photos) the default is to keep the data and ask; it is never silently resolved by deleting. |
 | Completed sessions | Immutable except through an explicit owner edit (audited) |
 
 ### 5.5 Tombstones, long-offline devices and full reconciliation
-- **Tombstones** (`deleted_at`) are kept for **≥ 180 days**.
+- **Tombstones** (`deleted_at`) are kept **indefinitely during M3** (O3-7). The purge rules below apply only if purging is approved later.
 - **Purging.** A tombstone is purged only after it is older than the retention period **and** every registered device's acknowledged cursor is past it. The server records `purge_horizon` per owner.
 - **Long-offline device:**
   1. If its `cursor < purge_horizon`, or its cursor is lost or corrupt (**cursor recovery**), it runs **full reconciliation**.

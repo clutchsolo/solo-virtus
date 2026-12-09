@@ -108,8 +108,13 @@ Derived values (PRs, averages, trends, weekly objectives) are **computed from so
 
 ## 5. Postgres (Supabase) and security
 
-- **Tables.** One table per synced entity, with the common columns and `owner_id uuid not null references auth.users`.
-- **Unique keys:** `(owner_id, local_date)` for `checkins` and `bodyweights`; `(session_id, exercise_id, set_number, kind)` for `sets`.
+- **Tables.** One table per synced entity, with the common columns and `owner_id uuid not null references auth.users`. **Primary key `(owner_id, id)`** (A28): deterministic ids can't collide across accounts, and references resolve only inside the owner's data. The full client row is kept in `data jsonb`; typed key, parent and flag columns are generated from it.
+- **Unique keys [REFINED, AUTH-11]:** exactly the client's unique keys, so the server never refuses data the client accepts:
+  - `programs (owner_id, key)`;
+  - `exercises (owner_id, program_id, key)`;
+  - `program_versions (owner_id, program_id, content_sha256)`.
+
+  The earlier proposal of one check-in or bodyweight per date is dropped; same-date entries from two devices are separate rows.
 - **RLS on every table:**
   ```sql
   create policy "<t>: owner select" on public.<t> for select to authenticated
@@ -122,7 +127,7 @@ Derived values (PRs, averages, trends, weekly objectives) are **computed from so
 - **Storage:** bucket `progress-photos`, `public = false`, size and MIME limits. Policies allow access only to the path prefix `{auth.uid()}/` and only for the owner. Access is through short-lived signed URLs.
 
 ## 6. Sync bookkeeping
-- `processed_ops(owner_id, op_id pk, result jsonb, created_at)`: idempotency. Entries are kept at least as long as tombstones.
+- `private.processed_ops(owner_id, op_id, payload_hash, result, created_at)`: idempotency. **Kept indefinitely during M3** (A26).
 - `devices(id, owner_id, label, last_cursor, last_seen)` and `sync_state(owner_id, purge_horizon)`: tombstone purging and long-offline detection.
 
 ## 7. Legacy migration mapping (V1 → V2)
