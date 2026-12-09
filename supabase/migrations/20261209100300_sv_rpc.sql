@@ -315,9 +315,8 @@ begin
   for op in select * from pg_catalog.jsonb_array_elements(p_ops) loop
     v_results := v_results || pg_catalog.jsonb_build_array(private.apply_one(v_uid, p_device_id, op));
   end loop;
-  -- Bookkeeping only: never wait for another transaction of the same device (that would serialize its pushes).
-  update private.devices x set last_seen = pg_catalog.now()
-  where (x.owner_id, x.id) in (select y.owner_id, y.id from private.devices y where y.owner_id = v_uid and y.id = p_device_id for update skip locked);
+  -- No device bookkeeping here: a row lock on the device would make its pushes and acknowledgements wait for
+  -- each other. last_seen is updated by sv_register_device and sv_ack_pull.
   return pg_catalog.jsonb_build_object('protocol', p_protocol, 'results', v_results);
 end $$;
 

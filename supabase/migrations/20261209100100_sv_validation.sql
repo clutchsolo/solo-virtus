@@ -1,8 +1,9 @@
 -- SOLO Virtus M3a (AUTH-11, O3-8): server-side validation that mirrors the client's zod schemas.
 --   1. Structure: JSON Schemas GENERATED from the client's zod schemas (next migration), checked with pg_jsonschema.
 --   2. What JSON Schema can't express is written here and proven equal to the client by parity tests
---      (app/server-tests/parity.test.ts): UTF-16 string lengths (JavaScript counts UTF-16 code units), real
---      calendar dates and timestamps, trimmed names, program cross-references, canonical JSON, SHA-256 and UUID v5.
+--      (app/server-tests/parity.test.ts): real calendar dates and timestamps, trimmed names, program
+--      cross-references, canonical JSON, SHA-256 and UUID v5. (String lengths need nothing extra: zod 4 and JSON
+--      Schema both count Unicode code points, verified by the parity tests.)
 -- No training values are encoded here: only the structural rules the client already enforces.
 
 -- ---------------------------------------------------------------------------------------------------------
@@ -109,61 +110,12 @@ begin
   return hh < 24 and mi < 60 and ss < 60;
 end $$;
 
--- JavaScript string length (UTF-16 code units). JSON Schema maxLength counts code points.
-create function private.utf16_length(s text) returns int
-language sql immutable strict parallel safe set search_path = '' as $$
-  select pg_catalog.length(s) + (select count(*)::int from pg_catalog.regexp_matches(s, '[\U00010000-\U0010FFFF]', 'g'))
-$$;
-
 -- JavaScript String.prototype.trim whitespace.
 create function private.is_trimmed(s text) returns boolean
 language sql immutable strict parallel safe set search_path = '' as $$
   select s !~ '^[\t\n\v\f\r    -     　﻿]'
      and s !~ '[\t\n\v\f\r    -     　﻿]$'
 $$;
-
--- Does a (generated, already structurally validated) schema branch describe this instance?
-create function private.schema_branch_matches(b jsonb, inst jsonb) returns boolean
-language plpgsql immutable parallel safe set search_path = '' as $$
-declare t text := pg_catalog.jsonb_typeof(inst); bt text := b ->> 'type'; k text; v jsonb;
-begin
-  if bt is not null and not (bt = t or (bt = 'integer' and t = 'number')) then return false; end if;
-  if b ? 'const' and (b -> 'const') is distinct from inst then return false; end if;
-  if t = 'object' and b ? 'properties' then
-    for k, v in select * from pg_catalog.jsonb_each(inst) loop
-      if not (b -> 'properties') ? k and (b -> 'additionalProperties') = 'false'::jsonb then return false; end if;
-      if (b -> 'properties' -> k) ? 'const' and (b -> 'properties' -> k -> 'const') is distinct from v then return false; end if;
-    end loop;
-  end if;
-  return true;
-end $$;
-
--- Checks every string against its schema's maxLength in UTF-16 code units (JavaScript semantics).
-create function private.utf16_lengths_ok(sch jsonb, inst jsonb) returns boolean
-language plpgsql immutable parallel safe set search_path = '' as $$
-declare t text := pg_catalog.jsonb_typeof(inst); b jsonb; k text; v jsonb; sub jsonb;
-begin
-  if sch is null then return true; end if;
-  if sch ? 'anyOf' or sch ? 'oneOf' then
-    for b in select * from pg_catalog.jsonb_array_elements(coalesce(sch -> 'anyOf', sch -> 'oneOf')) loop
-      if private.schema_branch_matches(b, inst) and private.utf16_lengths_ok(b, inst) then return true; end if;
-    end loop;
-    return false;
-  end if;
-  if t = 'string' then
-    return not (sch ? 'maxLength') or private.utf16_length(inst #>> '{}') <= (sch ->> 'maxLength')::int;
-  elsif t = 'object' then
-    for k, v in select * from pg_catalog.jsonb_each(inst) loop
-      sub := coalesce(sch -> 'properties' -> k, case when pg_catalog.jsonb_typeof(sch -> 'additionalProperties') = 'object' then sch -> 'additionalProperties' end);
-      if not private.utf16_lengths_ok(sub, v) then return false; end if;
-    end loop;
-  elsif t = 'array' then
-    for v in select * from pg_catalog.jsonb_array_elements(inst) loop
-      if not private.utf16_lengths_ok(sch -> 'items', v) then return false; end if;
-    end loop;
-  end if;
-  return true;
-end $$;
 
 -- ---------------------------------------------------------------------------------------------------------
 -- Program content (app/src/domain/program/schema.ts superRefine), after the generated structural schema
@@ -355,7 +307,6 @@ begin
   select s.schema into sch from private.row_schemas s where s.table_name = p_table and s.schema_version = (r ->> 'schema_version')::int;
   if sch is null then return 'unsupported record schema version'; end if;
   if not extensions.jsonb_matches_schema(sch::json, r) then return 'the record does not match its schema'; end if;
-  if not private.utf16_lengths_ok(sch, r) then return 'a text value is too long'; end if;
   foreach f in array array['created_at', 'updated_at', 'deleted_at', 'recorded_at'] loop
     if r ->> f is not null and not private.is_timestamp(r ->> f) then return f || ' is not a real UTC timestamp'; end if;
   end loop;
@@ -375,7 +326,7 @@ begin
     end if;
   elsif p_table = 'program_versions' then
     select s.schema into psch from private.program_schemas s where s.format_version = 1;
-    if not extensions.jsonb_matches_schema(psch::json, r -> 'content') or not private.utf16_lengths_ok(psch, r -> 'content') then
+    if not extensions.jsonb_matches_schema(psch::json, r -> 'content') then
       return 'program content is not valid';
     end if;
     if private.program_issue(r -> 'content') is not null then

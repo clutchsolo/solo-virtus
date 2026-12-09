@@ -61,6 +61,7 @@ describe('adversarial rows: same verdict on both sides', () => {
     const meal = make.meal('Oats');
     const set = make.set('0193f000-0000-7000-8000-0000000000aa');
     const smile = '\u{1F600}';
+    const family = '\u{1F468}‍\u{1F469}‍\u{1F467}'; // one visible emoji, 5 code points
     const variants: [string, EntityTableName, Record<string, unknown>][] = [
       ['valid meal', 'meal_logs', meal],
       ['unknown field', 'meal_logs', { ...meal, extra: 1 }],
@@ -81,8 +82,10 @@ describe('adversarial rows: same verdict on both sides', () => {
       ['timestamp 23:59:60', 'meal_logs', { ...meal, updated_at: '2030-01-01T23:59:60Z' }],
       ['timestamp Feb 30', 'meal_logs', { ...meal, created_at: '2030-02-30T00:00:00Z' }],
       ['timestamp without Z', 'meal_logs', { ...meal, created_at: '2030-01-01T00:00:00' }],
-      ['name exactly 200 emoji code units', 'meal_logs', { ...meal, name: smile.repeat(100) }],
-      ['name 202 code units (101 emoji)', 'meal_logs', { ...meal, name: smile.repeat(101) }],
+      ['name of 200 emoji (200 code points, 400 UTF-16 units)', 'meal_logs', { ...meal, name: smile.repeat(200) }],
+      ['name of 201 emoji', 'meal_logs', { ...meal, name: smile.repeat(201) }],
+      ['name of 40 family emoji (200 code points)', 'meal_logs', { ...meal, name: family.repeat(40) }],
+      ['name of 41 family emoji (205 code points)', 'meal_logs', { ...meal, name: family.repeat(41) }],
       ['name 200 BMP characters', 'meal_logs', { ...meal, name: 'é'.repeat(200) }],
       ['name 201 BMP characters', 'meal_logs', { ...meal, name: 'é'.repeat(201) }],
       ['negative distance', 'activities', { ...make.activity(), distance_m: -1 }],
@@ -125,8 +128,8 @@ describe('program content: same verdict on both sides (hash and ids recomputed b
     ['untrimmed name (no-break space)', (c) => (c.exercises[0].name = `${c.exercises[0].name}${String.fromCharCode(0xa0)}`)],
     ['untrimmed name (line separator)', (c) => (c.exercises[0].name = `${String.fromCharCode(0x2028)}${c.exercises[0].name}`)],
     ['untrimmed phase label', (c) => (c.phases[0].label = `${c.phases[0].label} `)],
-    ['name 60 emoji (120 code units)', (c) => (c.exercises[0].name = smile.repeat(60))],
-    ['name 61 emoji (122 code units)', (c) => (c.exercises[0].name = smile.repeat(61))],
+    ['name of 120 emoji (120 code points)', (c) => (c.exercises[0].name = smile.repeat(120))],
+    ['name of 121 emoji', (c) => (c.exercises[0].name = smile.repeat(121))],
     ['rest min > max', (c) => { const p = c.prescriptions.find((x: any) => x.rest_s); if (p) p.rest_s = { min: 120, max: 60 }; }],
     ['effort kind not allowed for role', (c) => { const p = c.prescriptions[0]; p.effort_override = { kind: 'range' }; if (p.role === 'mobility') p.role = 'primary'; }],
     ['unilateral target per set', (c) => { const ex = c.exercises.find((e: any) => e.laterality === 'unilateral'); const p = ex && c.prescriptions.find((x: any) => x.exercise === ex.key && x.target.kind !== 'pending'); if (p) p.target.per = 'set'; }],

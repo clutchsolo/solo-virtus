@@ -5,8 +5,8 @@ import { SCHEMA_VERSION } from '../data/repo';
 import { programSchema } from '../domain/program/schema';
 
 // Server validation schemas (M3a, O3-8): JSON Schemas generated from the client's zod schemas, so the server
-// checks exactly the client's structure. Refinements that JSON Schema can't express (real dates, UTF-16
-// lengths, trimmed names, program cross-references, hashes and ids) are written in SQL and proven equal by the
+// checks exactly the client's structure. Refinements that JSON Schema can't express (real dates,
+// trimmed names, program cross-references, hashes and ids) are written in SQL and proven equal by the
 // parity tests in app/server-tests. Photo metadata is device-only in M3 (O3-4), so it has no server schema.
 
 export const SYNCED_TABLES = (Object.keys(ROW_SCHEMAS) as EntityTableName[]).filter((t) => t !== 'photo_meta');
