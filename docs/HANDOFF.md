@@ -1,6 +1,6 @@
 # Handoff
 
-_Last updated: 2026-12-08 by Claude Code. **M1** `64011cd`. **M2 planning** `a51977a`. **M2a merged** (PR #5 → `68f2ffb`, AUTH-6). **M2b implemented, with review corrections F7–F12 applied (AUTH-8)**. PR #6 on `feat/v1.2-m2b-migration-backup` is open for ChatGPT's independent review and owner phone acceptance. **Do not merge it, or start M3, without authorization.** The V1.2 app is not deployed._
+_Last updated: 2026-12-09 by Claude Code. **M1** `64011cd`. **M2 planning** `a51977a`. **M2a merged** (PR #5 → `68f2ffb`, AUTH-6). **M2b implemented, with review corrections F7–F12 applied (AUTH-8)**. ChatGPT approved the corrections for phone acceptance, and **iPhone acceptance passed 15/15 (owner-reported, 2026-12-09, AUTH-9)**. PR #6 on `feat/v1.2-m2b-migration-backup` is open for final review. **Do not merge it, or start M3, without authorization.** The V1.2 app is not deployed._
 
 ## Current state
 
@@ -10,7 +10,7 @@ _Last updated: 2026-12-08 by Claude Code. **M1** `64011cd`. **M2 planning** `a51
 | Docs | PR #2 merged as **`d730877`** (AUTH-2). Q1–Q4 are recorded as D21–D24 in `DECISIONS.md`. |
 | **M1** | **Done.** PR #3 merged at reviewed head `57d8e5a` → merge **`64011cd`**. The merge tree is identical to `57d8e5a`. CI passed on the reviewed head. |
 | **M2a** | **Merged:** PR #5 at reviewed head `b4ab093` → `68f2ffb` (merge tree identical). V1.1 live file unchanged after the Pages build. |
-| **M2b** | **Implemented; review corrections F7–F12 applied (AUTH-8). PR #6 open, not merged.** V1 import, backup/restore, parity, Data screen. See "M2b" and "AUTH-8 corrections" below. Phone procedure: `M2B_PHONE_TEST.md` (not yet run by the owner). |
+| **M2b** | **Implemented; review corrections F7–F12 applied (AUTH-8). PR #6 open, not merged.** V1 import, backup/restore, parity, Data screen. See "M2b" and "AUTH-8 corrections" below. Phone procedure: `M2B_PHONE_TEST.md`; **iPhone: 15/15 passed, owner-reported (2026-12-09)**; Android not run. |
 | Private program | **Current: `Documents\solo-virtus-private\solo-virtus-training\v1.2\`** (AUTH-5 T1–T6). `v1.1\` and the original matrix are kept unchanged. Validated with the M2a schema and resolver. |
 | Private files | **Outside the repository** at `Documents\solo-virtus-private\` (moved by the owner; verified 2026-12-07). It holds `solo-virtus-specification/`, `solo-virtus-backups/`, `solo-virtus-artwork/`, `solo-virtus-training/`, `OWNER_PROFILE.md`, `V1.2_PROGRAM_APPROVAL.md` and `M2_TRAINING_MATRIX_RECONCILIATION.md`. The repo no longer has a `private/` or `solo-virtus-private/` folder; the defensive `.gitignore` rules stay. |
 | V1.1 phone acceptance | **All 11 tests passed, owner-reported** (D27) |
@@ -108,6 +108,45 @@ The limits weren't lowered: the largest realistic profile uses 82% of the backup
 - **Parity:** an exact TS port of V1 `plan()` and recovery-v1 equals production `index.html` on **25,200** synthetic cases. Five deliberate mutations were detected.
 - **Settings → Data** (lazy chunk): program import, V1 import (preview, progress, resume, undo, quarantine count), backup export, restore (modes, review, typed confirmation, safety copy, undo, redo copy download), storage status.
 - **Private (outside repo):** `solo-virtus-training/v1.2/legacy-aliases.v1.json` (48 aliases, 47 V1 names), validated against the v1.2 program. Program v1.2 is unchanged and still validates.
+
+## M2b iPhone acceptance (AUTH-9, 2026-12-09)
+
+**Device:** iPhone 15, iOS 27.2.1, Safari. **Method:** `M2B_PHONE_TEST.md` (Personal Hotspot plus a single-use HTTPS certificate). **App:** built from PR head `4e719d1`; the same bundle hashes as the PR build. **Data:** synthetic fixtures only. Results are **owner-reported**: Claude Code saw the server's request log, not the screen. Timings are rough estimates by the owner.
+
+| # | Test | Result | Observed |
+|---|---|---|---|
+| 1 | Navigation | Pass | No problems reported |
+| 2 | Program import | Pass | Imported (confirmed by test 3) |
+| 3 | Persistence | Pass | After a full Safari restart, re-import said "already imported… nothing will change". The storage line wasn't checked. |
+| 4 | Migration | Pass | "Imported 594 records" |
+| 5 | Duplicates | Pass | "Nothing to import" |
+| 6 | Three years | **Pass on the second download** | `3-v1-three-years.json`: preview about 2 s, import about 8 s, 20,710 records, page responsive. `4-v1-three-years-50-photos.json`: the **first download reached the phone incomplete** (41,648,128 of 41,695,863 bytes, SHA-256 `9f228bc3…` vs `df2c2c53…`; checked with a temporary on-device file-check page). The app refused it with "not valid JSON (JSON Parse error: Unterminated string)" and changed nothing. A fresh download imported in 1–2 s (50 new records; the rest correctly recognised as duplicates). |
+| 7 | Export | Pass | About 4 MB, saved instantly, no "incomplete" warning |
+| 8 | Restore (Merge) | Pass | "Worked" (no counts recorded) |
+| 9 | Deleted stay deleted | Pass | Undo: 594 removed, 0 kept. The Merge preview reported 594 deleted, which stay deleted. Re-import preview: "Nothing to import". |
+| 10 | Restore into empty storage | Pass | 1–2 s, responsive |
+| 11 | Undo restore | Pass | "Worked" |
+| 12 | Not a backup | Pass | "Backup not restored, nothing was changed: the file is not a ZIP archive." |
+| 13 | Oversized backup | Pass | Expected 100 MB refusal |
+| 14 | Oversized V1 | Pass | Expected 50 MB refusal |
+| 15 | Still accessible | Pass | Export 7.5 MB; no freeze or reload during tests 12–15 |
+| Optional | Two tabs | **Not performed** | |
+
+**Notes**
+- The 4 MB backup vs about 10 MB on desktop Profile A is plausible: the desktop profile went through restore → undo → restore, which doubles the change history.
+- **Truncated download:** the cut was at exactly 1,271 × 32 KiB. File 4 and file 5 were logged in the same second, so the next download probably started early. The server logged the whole response as sent. Cause (Safari/iOS download handling or the transfer) **not determined**. The procedure now downloads files one at a time and checks their sizes.
+
+**Security and cleanup (verified):**
+- only the iPhone connected to the hotspot, and the server log shows **0 refused or foreign clients**;
+- the certificate fingerprint matched on the phone;
+- the signing key never existed after creation;
+- the certificate server delivered once and stopped, and port 8080's rule was removed straight after;
+- after the test: the server stopped, no listener on 8080/8443, no "SV phone test" firewall rules;
+- the broad Node.js rules are **disabled**, as approved;
+- the test folder (app copy, fixtures, certificate, server key, diagnostic page) and the logs were deleted;
+- the owner reported removing the test site's data, the downloaded files, the certificate profile and its trust, and restoring Safari's download location (iCloud Drive). The real V1.1 site data was not touched (only the test address was deleted).
+
+**Not verified on the phone:** memory use, offline use, Android.
 
 ## M2b test results after AUTH-8 (local, 2026-12-08)
 
@@ -229,6 +268,7 @@ Screenshots (synthetic clock, empty state): `docs/screenshots/m1/`, including th
 ## Owner actions
 1. ~~V1.1 phone acceptance~~: done, all 11 tests passed (owner-reported). Keep exporting backups regularly.
 2. ~~Move private folders out of the repo~~: **done by the owner** (now `Documents\solo-virtus-private\`). Previously recommended: move `solo-virtus-private\` out of the repo folder, e.g. to `Documents\SOLO-Virtus\`. They are git-ignored, but anything inside the repo folder can still be exposed by a local web server (the V1 test server and `python -m http.server` serve the repo root) or by a future deploy step that copies the folder. `private/` is likewise served by those local servers; keep the Python server on 127.0.0.1.
+3. **After the iPhone test:** once your Wi-Fi is back, reconnect the computer to it and turn the iPhone's Personal Hotspot off. The two broad "Node.js JavaScript Runtime" firewall rules stay disabled (AUTH-9). To restore them: `Get-NetFirewallRule -DisplayName "Node.js JavaScript Runtime" | Enable-NetFirewallRule` (administrator).
 
 ## M1 merge verification (2026-12-07)
 - **PR #3 before merge:** head `57d8e5a` (the reviewed revision), mergeable/CLEAN, both CI jobs passed.
@@ -238,14 +278,15 @@ Screenshots (synthetic clock, empty state): `docs/screenshots/m1/`, including th
 - **After the Pages build of `64011cd`:** the live `index.html` md5 `02a7ba4a…` equals `bca168e`, so V1.1 is unchanged.
 
 ## Open issues
-- **Phone memory is unverified.** Profile B peaks at about 550 MB of JS heap on desktop.
-- **iPhone testing** needs a separate owner approval: HTTPS on the LAN or a tunnel (`M2B_PHONE_TEST.md`).
+- **Phone memory is unverified.** Profile B peaks at about 550 MB of JS heap on desktop. The iPhone handled the 42 MB V1 file and the restores without problems reported, but memory wasn't measured.
+- **Unclear message for incomplete files:** a truncated V1 file is reported as "not valid JSON (JSON Parse error: Unterminated string)". The behaviour is correct (refused, nothing changed), but the wording doesn't say the file looks incomplete. Candidate wording fix; not authorized.
+- **iPhone download truncation** (test 6, first try): cause not determined; the procedure now checks sizes.
 - **Long main-thread blocks** of up to about 1.9 s during export and restore. Acceptable for now; it could move to a worker later (not authorized).
 - **Copied import ledgers:** after a restore into another profile, the copied V1-import ledgers show an "Undo…" button that would undo nothing, because the restored rows belong to the restore. This is harmless, but it can confuse; the phone procedure orders its tests around it.
 - **One unexplained `data.spec.ts` failure** in one full run; it didn't recur in three later runs.
 
 ## Next steps
 1. ChatGPT independently reviews the corrected PR #6.
-2. The owner runs `M2B_PHONE_TEST.md` (Android) and reports the results.
+2. ~~Physical-phone acceptance~~: iPhone done (15/15, owner-reported). Android optional.
 3. The owner explicitly authorizes the merge; M3 (auth, Supabase, sync) needs its own authorization.
 4. Importing the owner's real V1 backup needs separate explicit authorization (not done).

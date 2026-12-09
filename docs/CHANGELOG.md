@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### V1.2 M2b — iPhone physical acceptance (AUTH-9, PR #6)
+- **iPhone 15 / iOS 27.2.1 Safari: 15 of 15 M2b phone tests passed, owner-reported** (2026-12-09), with synthetic data only. The first download of the 42 MB fixture arrived truncated on the phone and was correctly refused; a fresh download passed.
+- **New:** `app/scripts/phone-test.mjs`, an isolated HTTPS test server (one IP, one client, GET only, auto-stop) plus a single-use, IP-limited certificate authority whose signing key is deleted at creation. Safety tests in `src/test/phoneTestHelper.test.ts`.
+- **`M2B_PHONE_TEST.md`:** iPhone method via Personal Hotspot, narrow firewall rules, size checks after download, cleanup verification, limitations.
+- **Local security:** two broad pre-existing Node.js inbound firewall rules were found and disabled (owner-approved).
+
 ### V1.2 M2b — review corrections F7–F12 (AUTH-8, PR #6)
 - **F7 deletion semantics:**
   - records deleted here are never revived by a restore unless the owner explicitly opts in (previewed, revisioned);

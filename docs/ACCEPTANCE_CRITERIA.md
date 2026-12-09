@@ -12,11 +12,11 @@ Requirement IDs come from `MASTER_SPEC.md` §3 and decisions from `DECISIONS.md`
   - safe operational resource limits enforced (archive, entry and decompressed size, entry count, ratio). Supported sizes (AUTH-8, F11): backup ≤ 100 MB for export and restore, V1 file ≤ 50 MB, checked before the file is read. **Done in M2b; verified on desktop Edge only.**
   - archive validation (A20);
   - every failure gives an actionable error message;
-  - backup and restore of a **realistic dataset** verified on the owner's phone (owner-confirmed).
+  - backup and restore of a **realistic dataset** verified on the owner's phone (owner-confirmed). **iPhone 15 / iOS 27.2.1 Safari, 2026-12-09: 15 of 15 M2b phone tests passed, owner-reported** (three years of synthetic records plus 50 photos; oversized files refused). Android not run. Phone memory not measured.
 
   Proposed definition of a realistic dataset, *[PROPOSED — confirm]*: three years of daily training, nutrition and recovery records; the owner's actual V1 backup size class; and up to 50 photos at the D30 limits. Larger archives must be refused safely with a clear message, never crash or half-apply.
   - Benchmarked on desktop as **Profiles A, B and C** (`app/e2e/profiles.spec.ts`; results in `HANDOFF.md`).
-  - Phone procedure: `M2B_PHONE_TEST.md` (owner-reported results only).
+  - Phone procedure: `M2B_PHONE_TEST.md` (owner-reported results only; iPhone method AUTH-9).
   - Safe refusal of oversized files is tested in `app/e2e/m2b-safety.spec.ts`.
 - [ ] Independent review of the actual diff (ChatGPT).
 - [ ] Explicit merge/deploy approval.

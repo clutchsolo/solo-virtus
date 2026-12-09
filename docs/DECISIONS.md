@@ -226,6 +226,17 @@ Authorizes a correction round on PR #6 only: no merge, no M3. D29–D32 above ar
 | F11 | Limits didn't bound real memory use; no operational size limits | The reader preflights the ZIP central directory (no decompression) and refuses ZIP64, encryption, unknown methods, unsafe or duplicate paths, oversize declarations and ratio over 100:1. It then decompresses in 16 KB input slices (≤ about 16.5 MB per allocation), requiring actual sizes to equal declared sizes. **Supported operational limits** (`domain/backup/limits.ts`): backup ≤ 100 MB (export **and** restore, so every exported backup can be restored), V1 file ≤ 50 MB, program or mapping file ≤ 5 MB. They are checked from the file size **before reading**, and on export before the archive is built. The 1 GB format ceiling remains only a backstop. Rationale and measurements: `HANDOFF.md`. |
 | F12 | A missing source chunk aborted export; damaged files could be exported as verified | Export checks every photo and source against its checksum after the consistent read. Unreadable or damaged items are **omitted and listed** (`manifest.omitted`), the backup is marked incomplete (file name `…-INCOMPLETE.zip`) and the owner is told before saving. Restoring an incomplete backup needs explicit acceptance, and **Replace from an incomplete backup deletes nothing** (`keep-incomplete-backup`). |
 
+## AUTH-9: iPhone physical acceptance method (owner + ChatGPT, 2026-12-09)
+
+ChatGPT reviewed the AUTH-8 corrections and approved physical-phone acceptance. The owner approved the iPhone method in `M2B_PHONE_TEST.md`:
+- the computer joins the iPhone's Personal Hotspot temporarily;
+- two narrow temporary firewall rules (Node.js, Wi-Fi adapter, computer address, iPhone address; port 8080 only for the certificate handover and closed straight after, port 8443 for HTTPS);
+- the two pre-existing broad "Node.js JavaScript Runtime" inbound rules (any port, any address, Public profile) are **disabled and stay disabled**;
+- a single-use test certificate authority (7 days, one IP, signing key deleted at creation; fingerprint verified on the phone) is installed and trusted temporarily;
+- Safari downloads go to On My iPhone during the test.
+
+The owner ran administrator commands and iPhone settings personally. No public internet exposure, no private data, no paid service. The owner also approved committing the reusable helper (`app/scripts/phone-test.mjs`) and the sanitized instructions to PR #6. Merge and M3 still need explicit authorization.
+
 ## Open clarifications
 
 | ID | Question | Status |
