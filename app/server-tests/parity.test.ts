@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- program-content mutations poke at arbitrary JSON */
+import 'fake-indexeddb/auto'; // before anything that loads Dexie
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ROW_SCHEMAS, checkRowSemantics } from '../src/data/backupSchemas';
 import type { EntityTableName } from '../src/data/db';

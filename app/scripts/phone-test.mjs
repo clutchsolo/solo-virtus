@@ -204,19 +204,17 @@ function ca() {
   const server = createHttpServer(
     handler(client, (req, res, path, finish) => {
       if (path !== '/ca.crt') return finish(404, 'Not found');
-      if (req.method === 'GET') {
-        // One delivery only: close the connection after this response, stop listening, and exit once it has
-        // gone (exiting straight away can reset the connection before the phone has read everything).
-        res.setHeader('Connection', 'close');
-        res.on('finish', () => {
-          server.close(() => {
-            console.log('\nCertificate delivered once; stopped. Port is closed.');
-            process.exit(0);
-          });
-          setTimeout(() => process.exit(0), 5000);
-        });
-      }
-      serveFile(req, res, crt, { 'Content-Type': 'application/x-x509-ca-cert' });
+      const body = readFileSync(crt);
+      res.writeHead(200, { 'Content-Type': 'application/x-x509-ca-cert', 'Content-Length': body.length, Connection: 'close' });
+      if (req.method === 'HEAD') return res.end();
+      // One delivery only: stop accepting connections now, then exit once this response is flushed. The exit
+      // never depends on that callback alone: it happens after 3 seconds at most.
+      server.close();
+      setTimeout(() => process.exit(0), 3000);
+      res.end(body, () => {
+        console.log('\nCertificate delivered once; stopped. Port is closed.');
+        setTimeout(() => process.exit(0), 100);
+      });
     }),
   );
   console.log(`This serves ONLY the public CA certificate, over plain HTTP, once (10 minutes at most).\nFingerprint: ${fingerprint(crt)}`);
