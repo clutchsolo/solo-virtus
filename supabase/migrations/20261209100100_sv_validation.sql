@@ -42,7 +42,7 @@ begin
     digits := pg_catalog.rtrim(s, '0');
     e := pg_catalog.length(s) - 1;
   end if;
-  return sign || pg_catalog.left(digits, 1)
+  return sign || pg_catalog.substr(digits, 1, 1)
          || case when pg_catalog.length(digits) > 1 then '.' || pg_catalog.substr(digits, 2) else '' end
          || 'e' || case when e > 0 then '+' else '-' end || pg_catalog.abs(e)::text;
 end $$;
@@ -93,7 +93,7 @@ begin
   if s is null or s !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' then return false; end if;
   y := pg_catalog.substr(s, 1, 4)::int; m := pg_catalog.substr(s, 6, 2)::int; d := pg_catalog.substr(s, 9, 2)::int;
   if y < 1 or m < 1 or m > 12 or d < 1 then return false; end if;
-  return d <= pg_catalog.extract(day from (pg_catalog.make_date(y, m, 1) + interval '1 month - 1 day'))::int;
+  return d <= pg_catalog.date_part('day', pg_catalog.make_date(y, m, 1) + interval '1 month - 1 day')::int;
 end $$;
 
 -- A UTC timestamp the client accepts: the shape, a real calendar date, and a time JavaScript's Date.parse accepts
