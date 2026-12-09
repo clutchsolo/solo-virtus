@@ -73,6 +73,7 @@ create table private.processed_ops (
   op_id uuid not null,
   payload_hash text not null check (payload_hash ~ '^[0-9a-f]{64}$'),
   device_id uuid not null,
+  init_id uuid, -- the initialization claim the op was sent under (null for ordinary sync)
   result jsonb,
   created_at timestamptz not null default now(),
   primary key (owner_id, op_id)
@@ -88,6 +89,7 @@ create table private.account_init (
   device_id uuid,
   init_id uuid,
   generation int not null default 0,
+  completed_init_id uuid, -- the claim that completed (a lost acknowledgement is answered only for it)
   started_at timestamptz,
   completed_at timestamptz,
   check ((state = 'initializing') = (device_id is not null and init_id is not null))
@@ -174,6 +176,8 @@ create table public.programs (
   server_updated_at timestamptz not null default now(),
   data jsonb not null,
   deleted boolean generated always as ((data ->> 'deleted_at') is not null) stored,
+  data_bytes int generated always as (pg_catalog.octet_length(data::text)) stored, -- pull page budget metadata (F18b)
+  data_sha256 text not null default '', -- SHA-256 of the record's canonical JSON, set by the stamp trigger (F14a)
   key text generated always as (data ->> 'key') stored,
   primary key (owner_id, id),
   unique (owner_id, key),
@@ -187,6 +191,8 @@ create table public.exercises (
   server_updated_at timestamptz not null default now(),
   data jsonb not null,
   deleted boolean generated always as ((data ->> 'deleted_at') is not null) stored,
+  data_bytes int generated always as (pg_catalog.octet_length(data::text)) stored, -- pull page budget metadata (F18b)
+  data_sha256 text not null default '', -- SHA-256 of the record's canonical JSON, set by the stamp trigger (F14a)
   program_id uuid generated always as ((data ->> 'program_id')::uuid) stored,
   key text generated always as (data ->> 'key') stored,
   primary key (owner_id, id),
@@ -201,6 +207,8 @@ create table public.program_versions (
   server_updated_at timestamptz not null default now(),
   data jsonb not null,
   deleted boolean generated always as ((data ->> 'deleted_at') is not null) stored,
+  data_bytes int generated always as (pg_catalog.octet_length(data::text)) stored, -- pull page budget metadata (F18b)
+  data_sha256 text not null default '', -- SHA-256 of the record's canonical JSON, set by the stamp trigger (F14a)
   program_id uuid generated always as ((data ->> 'program_id')::uuid) stored,
   content_sha256 text generated always as (data ->> 'content_sha256') stored,
   primary key (owner_id, id),
@@ -215,6 +223,8 @@ create table public.skill_stage_log (
   server_updated_at timestamptz not null default now(),
   data jsonb not null,
   deleted boolean generated always as ((data ->> 'deleted_at') is not null) stored,
+  data_bytes int generated always as (pg_catalog.octet_length(data::text)) stored, -- pull page budget metadata (F18b)
+  data_sha256 text not null default '', -- SHA-256 of the record's canonical JSON, set by the stamp trigger (F14a)
   program_version_id uuid generated always as ((data ->> 'program_version_id')::uuid) stored,
   primary key (owner_id, id),
   check (data ->> 'id' = id::text)
@@ -227,6 +237,8 @@ create table public.sessions (
   server_updated_at timestamptz not null default now(),
   data jsonb not null,
   deleted boolean generated always as ((data ->> 'deleted_at') is not null) stored,
+  data_bytes int generated always as (pg_catalog.octet_length(data::text)) stored, -- pull page budget metadata (F18b)
+  data_sha256 text not null default '', -- SHA-256 of the record's canonical JSON, set by the stamp trigger (F14a)
   program_version_id uuid generated always as ((data ->> 'program_version_id')::uuid) stored,
   primary key (owner_id, id),
   check (data ->> 'id' = id::text)
@@ -239,6 +251,8 @@ create table public.session_exercises (
   server_updated_at timestamptz not null default now(),
   data jsonb not null,
   deleted boolean generated always as ((data ->> 'deleted_at') is not null) stored,
+  data_bytes int generated always as (pg_catalog.octet_length(data::text)) stored, -- pull page budget metadata (F18b)
+  data_sha256 text not null default '', -- SHA-256 of the record's canonical JSON, set by the stamp trigger (F14a)
   session_id uuid generated always as ((data ->> 'session_id')::uuid) stored,
   primary key (owner_id, id),
   check (data ->> 'id' = id::text)
@@ -251,6 +265,8 @@ create table public.sets (
   server_updated_at timestamptz not null default now(),
   data jsonb not null,
   deleted boolean generated always as ((data ->> 'deleted_at') is not null) stored,
+  data_bytes int generated always as (pg_catalog.octet_length(data::text)) stored, -- pull page budget metadata (F18b)
+  data_sha256 text not null default '', -- SHA-256 of the record's canonical JSON, set by the stamp trigger (F14a)
   session_exercise_id uuid generated always as ((data ->> 'session_exercise_id')::uuid) stored,
   primary key (owner_id, id),
   check (data ->> 'id' = id::text)
@@ -263,6 +279,8 @@ create table public.activities (
   server_updated_at timestamptz not null default now(),
   data jsonb not null,
   deleted boolean generated always as ((data ->> 'deleted_at') is not null) stored,
+  data_bytes int generated always as (pg_catalog.octet_length(data::text)) stored, -- pull page budget metadata (F18b)
+  data_sha256 text not null default '', -- SHA-256 of the record's canonical JSON, set by the stamp trigger (F14a)
   primary key (owner_id, id),
   check (data ->> 'id' = id::text)
 );
@@ -314,6 +332,7 @@ begin
     new.revision := old.revision + 1;
   end if;
   new.txid := pg_catalog.pg_current_xact_id();
+  new.data_sha256 := private.sha256_hex(private.canonical_json(new.data)); -- content identity (F14a)
   new.server_updated_at := pg_catalog.now();
   return new;
 end $$;

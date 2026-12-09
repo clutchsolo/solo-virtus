@@ -4,13 +4,16 @@
 -- Errors raised to the client start with "sv:<code>:" so the client can react without parsing prose.
 
 -- ---------------------------------------------------------------------------------------------------------
--- Limits (F18). Sizes are octet lengths of the record's JSON text.
---   record:   1.5 MiB. The largest legitimate record is a program version; a realistic large synthetic program
---             measures far below this (server-tests/bounds.test.ts). Larger records are refused on write and
---             reported (never skipped) on read.
+-- Limits (F18, F18b). Sizes are octet lengths of a record's JSON text (the stored `data_bytes` column).
+--   record:   1.5 MiB, checked on the FINAL stored record of every RPC write (after merges). The largest legitimate
+--             record is a program version; a large valid synthetic program measures 0.87 MB. On read, a larger
+--             record (only possible by bypassing the RPCs) is reported by name, never skipped.
 --   request:  2 MiB per sv_apply_changes call (one maximum record always fits).
---   page:     2 MiB of record JSON per sv_pull_changes page, but always at least one record, so a page holds at
---             most 2 MiB + one record (< 3.5 MiB). Manifest pages are id/revision/flag only (≤ 5000 × ~80 bytes).
+--   page:     at most 2 MiB of record JSON per sv_pull_changes page. Because a record is at most 1.5 MiB, the first
+--             record always fits, so every page is ≤ 2 MiB of record data (plus small metadata). The page is chosen
+--             from metadata only (ids, positions, sizes; at most limit + 1 small entries); full records are read
+--             afterwards for the chosen rows only, so intermediate memory is bounded by the same budget.
+--   manifest: id/revision/flag only (≤ 5000 entries × ~80 bytes ≈ 0.4 MB).
 -- ---------------------------------------------------------------------------------------------------------
 create function private.max_record_bytes() returns int language sql immutable as $$ select 1572864 $$;
 create function private.max_request_bytes() returns int language sql immutable as $$ select 2097152 $$;
@@ -92,13 +95,14 @@ begin
   return false;
 end $$;
 
--- Count and digest of every record (live and tombstoned) the server holds for an account (F14): SHA-256 of the
--- sorted lines "<table>/<id>" joined by "\n". The client computes the same over its declared snapshot.
+-- Count and digest of every record (live and tombstoned) the server holds for an account (F14, F14a): SHA-256 of
+-- the sorted lines "<table>/<id>/<sha256 of the record's canonical JSON>" joined by "\n". The client computes the
+-- same over the snapshot it intends the account to hold, so completion verifies contents, not only existence.
 create function private.account_digest(p_owner uuid, out row_count bigint, out digest text)
 language plpgsql stable set search_path = '' as $$
 declare v_sql text;
 begin
-  select pg_catalog.string_agg(pg_catalog.format('select %L || ''/'' || x.id::text as line from public.%I x where x.owner_id = $1', e.name, e.name), ' union all ')
+  select pg_catalog.string_agg(pg_catalog.format('select %L || ''/'' || x.id::text || ''/'' || x.data_sha256 as line from public.%I x where x.owner_id = $1', e.name, e.name), ' union all ')
     into v_sql from private.entity_tables e;
   execute 'select count(*), private.sha256_hex(coalesce(pg_catalog.string_agg(u.line, E''\n'' order by u.line collate "C"), '''')) from (' || v_sql || ') u'
     into row_count, digest using p_owner;
@@ -197,8 +201,16 @@ begin
             return res || '{"status":"rejected","reason":"not_allowed","message":"a delete may only set deleted_at"}'::jsonb;
           end if;
         end loop;
-        -- Merge: the stored schema version and any fields this client doesn't know are kept (F13).
+        -- Merge: the stored schema version and any fields this client doesn't know are kept (F13) ...
         v_new := cur_data || pg_catalog.jsonb_build_object('deleted_at', v_payload -> 'deleted_at', 'updated_at', v_payload -> 'updated_at', 'revision', v_payload -> 'revision');
+        -- ... and the FINAL record must be valid and within the record limit (F13a, F18a).
+        if pg_catalog.octet_length(v_new::text) > private.max_record_bytes() then
+          return res || '{"status":"rejected","reason":"too_large","message":"the resulting record would exceed 1.5 MiB"}'::jsonb;
+        end if;
+        v_issue := private.validate_row(p_owner, v_table, v_new);
+        if v_issue is not null then
+          return res || pg_catalog.jsonb_build_object('status', 'rejected', 'reason', 'invalid', 'message', 'the deleted record would be invalid: ' || v_issue);
+        end if;
         execute pg_catalog.format('update public.%I x set data = $3 where x.owner_id = $1 and x.id = $2 returning revision', v_table)
           into v_rev using p_owner, v_row, v_new;
       end if;
@@ -216,7 +228,10 @@ begin
       -- Merge: the stored schema version and fields this client doesn't send are kept (A33, F13) ...
       v_new := cur_data || (select pg_catalog.jsonb_object_agg(x.key, x.value) from pg_catalog.jsonb_each(v_payload) x
                             where x.key = any (rule.update_fields || array['updated_at', 'revision']));
-      -- ... and the RESULT must be a valid record of its own schema version.
+      -- ... and the FINAL record must be within the record limit and valid in its own schema version (F13a, F18a).
+      if pg_catalog.octet_length(v_new::text) > private.max_record_bytes() then
+        return res || '{"status":"rejected","reason":"too_large","message":"the resulting record would exceed 1.5 MiB"}'::jsonb;
+      end if;
       v_issue := private.validate_row(p_owner, v_table, v_new);
       if v_issue is not null then
         return res || pg_catalog.jsonb_build_object('status', 'rejected', 'reason', 'invalid', 'message', 'the updated record would be invalid: ' || v_issue);
@@ -260,7 +275,7 @@ end $$;
 -- and store the result, all in the caller's transaction. A concurrent duplicate waits on the primary key, then
 -- returns the stored result. On replay only `replayed` (added) and `server_row` (current state, for conflicts)
 -- differ from the original response; every other field is the stored one.
-create function private.apply_one(p_owner uuid, p_device uuid, p_versions int[], e jsonb) returns jsonb
+create function private.apply_one(p_owner uuid, p_device uuid, p_versions int[], p_init_id uuid, e jsonb) returns jsonb
 language plpgsql set search_path = '' as $$
 declare v_op_id uuid; v_hash text; v_prev private.processed_ops; v_res jsonb; v_cur jsonb;
 begin
@@ -273,7 +288,7 @@ begin
     'base_revision', coalesce(e -> 'base_revision', 'null'::jsonb), 'payload', coalesce(e -> 'payload', 'null'::jsonb),
     'local_revision', coalesce(e -> 'local_revision', 'null'::jsonb))));
 
-  insert into private.processed_ops (owner_id, op_id, payload_hash, device_id) values (p_owner, v_op_id, v_hash, p_device)
+  insert into private.processed_ops (owner_id, op_id, payload_hash, device_id, init_id) values (p_owner, v_op_id, v_hash, p_device, p_init_id)
   on conflict (owner_id, op_id) do nothing;
   if not found then
     select * into v_prev from private.processed_ops x where x.owner_id = p_owner and x.op_id = v_op_id;
@@ -361,8 +376,8 @@ begin
                                        'taken_over', ai.state = 'initializing', 'existing_rows', v_count);
 end $$;
 
--- F14: completion is accepted only for the CURRENT claim (init_id), and only when the claimant's declared snapshot
--- (record count + digest of "<table>/<id>" lines) equals what the server now holds. Any missing upload, or any
+-- F14/F14a: completion is accepted only for the CURRENT claim (init_id), and only when the claimant's declared snapshot
+-- (record count + digest of "<table>/<id>/<content sha256>" lines) equals what the server now holds. Any missing upload, or any
 -- record accepted from an earlier claim that the claimant hasn't reconciled, keeps the account initializing.
 -- The FOR UPDATE lock waits for in-flight uploads of this account (they hold it FOR SHARE), so the comparison sees
 -- every committed upload.
@@ -376,7 +391,10 @@ begin
     raise exception 'sv:not_initializing: no initial upload is in progress' using errcode = 'P0001';
   end if;
   if ai.state = 'initialized' then
-    return '{"status":"initialized"}'::jsonb; -- idempotent: a lost acknowledgement of a successful completion
+    if ai.completed_init_id is not distinct from p_init_id and p_init_id is not null then
+      return '{"status":"initialized"}'::jsonb; -- a lost acknowledgement of THIS claim's successful completion
+    end if;
+    raise exception 'sv:stale_initialization: the account was initialized by another claim; reconcile by downloading' using errcode = 'P0001';
   end if;
   if ai.device_id <> p_device_id or ai.init_id is distinct from p_init_id then
     raise exception 'sv:stale_initialization: this claim was taken over or replaced; nothing was changed' using errcode = 'P0001';
@@ -386,11 +404,14 @@ begin
     return pg_catalog.jsonb_build_object('status', 'incomplete', 'server_row_count', v_count, 'server_digest', v_digest,
       'message', 'the server does not yet hold exactly the declared snapshot; upload or download the difference and try again');
   end if;
-  update private.account_init x set state = 'initialized', device_id = null, init_id = null, completed_at = pg_catalog.now() where x.owner_id = v_uid;
+  update private.account_init x set state = 'initialized', device_id = null, init_id = null, completed_init_id = p_init_id, completed_at = pg_catalog.now() where x.owner_id = v_uid;
   return pg_catalog.jsonb_build_object('status', 'initialized', 'row_count', v_count);
 end $$;
 
-create function public.sv_apply_changes(p_protocol int, p_device_id uuid, p_ops jsonb) returns jsonb
+-- F14a: initialization uploads name the current claim (p_init_id) and come from its device; ordinary sync (after
+-- initialization) names none. A delayed upload of a superseded claim, including one from the same device after it
+-- claimed again, is refused as stale; nothing is applied.
+create function public.sv_apply_changes(p_protocol int, p_device_id uuid, p_ops jsonb, p_init_id uuid default null) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare v_uid uuid := private.require_caller(p_protocol); ai private.account_init; op jsonb; v_results jsonb := '[]'::jsonb;
         v_versions int[] := private.client_schema_versions(p_protocol);
@@ -402,13 +423,20 @@ begin
   if pg_catalog.octet_length(p_ops::text) > private.max_request_bytes() then
     raise exception 'sv:payload_too_large: at most 2 MiB per request' using errcode = 'P0001';
   end if;
-  -- Writes are allowed once the account is initialized, or by the device holding the current claim (A32, F14).
   select * into ai from private.account_init x where x.owner_id = v_uid for share;
-  if not found or not (ai.state = 'initialized' or (ai.state = 'initializing' and ai.device_id = p_device_id)) then
+  if not found or ai.state = 'empty' then
     raise exception 'sv:not_initialized: begin the initial upload (or download) first' using errcode = 'P0001';
+  elsif ai.state = 'initialized' then
+    if p_init_id is not null then
+      raise exception 'sv:stale_initialization: the account is already initialized; this initialization upload was not applied' using errcode = 'P0001';
+    end if;
+  elsif p_init_id is null then
+    raise exception 'sv:not_initialized: the account is being initialized; only the current claim may upload' using errcode = 'P0001';
+  elsif p_init_id <> ai.init_id or ai.device_id <> p_device_id then
+    raise exception 'sv:stale_initialization: this initialization claim was superseded; nothing was applied' using errcode = 'P0001';
   end if;
   for op in select * from pg_catalog.jsonb_array_elements(p_ops) loop
-    v_results := v_results || pg_catalog.jsonb_build_array(private.apply_one(v_uid, p_device_id, v_versions, op));
+    v_results := v_results || pg_catalog.jsonb_build_array(private.apply_one(v_uid, p_device_id, v_versions, p_init_id, op));
   end loop;
   -- No device bookkeeping here: a row lock on the device would make its pushes and acknowledgements wait for
   -- each other. last_seen is updated by sv_register_device and sv_ack_pull.
@@ -418,14 +446,14 @@ end $$;
 -- A25 + F17 + F18: transaction-watermark state feed. The first page fixes W = oldest running transaction id; every
 -- transaction below W has finished. Rows with since <= txid < W are returned ordered by (txid, rank, id) where, inside
 -- one transaction, live records come parents-first (rank = dependency order) and tombstones children-first
--- (rank = 100 - dependency order). Pages stop at the row-count limit or the byte budget (always at least one
--- record); a record larger than the record limit is reported, never skipped. Later pages and the acknowledgement
--- carry W and the exact position in server-signed tokens.
+-- (rank = 100 - dependency order). Pages stop at the row-count limit or the 2 MiB byte budget; a record larger than
+-- the record limit is reported, never skipped. Later pages and the acknowledgement carry W and the exact position in
+-- server-signed tokens.
 create function public.sv_pull_changes(p_protocol int, p_device_id uuid, p_since text default null, p_page_token text default null, p_limit int default 500) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare
   v_uid uuid := private.require_caller(p_protocol); d private.devices; tok jsonb;
-  v_since xid8; v_w xid8; a_txid xid8; a_rank int; a_id uuid; v_sql text; v_all jsonb; v_rows jsonb := '[]'::jsonb;
+  v_since xid8; v_w xid8; a_txid xid8; a_rank int; a_id uuid; v_sql text; v_all jsonb; v_sel jsonb := '[]'::jsonb; v_rows jsonb;
   r jsonb; v_bytes bigint := 0; v_size int; v_more boolean := false; v_last jsonb;
 begin
   d := private.require_device(v_uid, p_device_id);
@@ -447,35 +475,45 @@ begin
     a_txid := (tok ->> 'at')::xid8; a_rank := (tok ->> 'ar')::int; a_id := (tok ->> 'ai')::uuid;
   end if;
 
+  -- 1. Candidates from metadata only: position and size, never the record itself (F18b).
   select pg_catalog.string_agg(pg_catalog.format(
-    '(select %L::text as t, x.id, x.txid, (case when x.deleted then %s else %s end) as rank, x.revision, x.deleted, x.data, '
-    'pg_catalog.octet_length(x.data::text) as bytes from public.%I x '
+    '(select %L::text as t, x.id, x.txid, (case when x.deleted then %s else %s end) as rank, x.data_bytes as bytes from public.%I x '
     'where x.owner_id = $1 and x.txid >= $2 and x.txid < $3 '
     'and ($4::xid8 is null or (x.txid, (case when x.deleted then %s else %s end), x.id) > ($4::xid8, $5::int, $6::uuid)) '
     'order by x.txid, rank, x.id limit $7)', e.name, 100 - e.ord, e.ord, e.name, 100 - e.ord, e.ord), ' union all ' order by e.ord)
     into v_sql from private.entity_tables e;
-  execute 'select coalesce(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(''table'', u.t, ''id'', u.id, ''txid'', u.txid::text, ''rank'', u.rank, '
-          '''revision'', u.revision, ''deleted'', u.deleted, ''data'', u.data, ''bytes'', u.bytes) order by u.txid, u.rank, u.id), ''[]''::jsonb) '
-          'from (select * from (' || v_sql || ') w order by w.txid, w.rank, w.id limit $7) u'
+  execute 'select coalesce(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(''t'', u.t, ''id'', u.id, ''txid'', u.txid::text, ''rank'', u.rank, ''bytes'', u.bytes) '
+          'order by u.txid, u.rank, u.id), ''[]''::jsonb) from (select * from (' || v_sql || ') w order by w.txid, w.rank, w.id limit $7) u'
     into v_all using v_uid, v_since, v_w, a_txid, a_rank, a_id, p_limit + 1;
 
+  -- 2. Choose the page within the row limit and the byte budget.
   for r in select * from pg_catalog.jsonb_array_elements(v_all) loop
-    if pg_catalog.jsonb_array_length(v_rows) = p_limit then v_more := true; exit; end if;
+    if pg_catalog.jsonb_array_length(v_sel) = p_limit then v_more := true; exit; end if;
     v_size := (r ->> 'bytes')::int;
     if v_size > private.max_record_bytes() then
-      if pg_catalog.jsonb_array_length(v_rows) = 0 then
+      if pg_catalog.jsonb_array_length(v_sel) = 0 then
         raise exception 'sv:record_too_large: %/% is % bytes, above the % byte record limit; it was not skipped and the cursor did not move',
-          r ->> 'table', r ->> 'id', v_size, private.max_record_bytes() using errcode = 'P0001';
+          r ->> 't', r ->> 'id', v_size, private.max_record_bytes() using errcode = 'P0001';
       end if;
       v_more := true; exit; -- deliver what precedes it; the next page reports it
     end if;
-    if pg_catalog.jsonb_array_length(v_rows) > 0 and v_bytes + v_size > private.page_budget_bytes() then
+    if v_bytes + v_size > private.page_budget_bytes() then
       v_more := true; exit;
     end if;
-    v_rows := v_rows || pg_catalog.jsonb_build_array(r - 'bytes' - 'rank');
+    v_sel := v_sel || pg_catalog.jsonb_build_array(r || pg_catalog.jsonb_build_object('ord', pg_catalog.jsonb_array_length(v_sel)));
     v_bytes := v_bytes + v_size;
     v_last := r;
   end loop;
+
+  -- 3. Read the full records for the chosen rows only. A row rewritten since step 1 now has a txid >= W (every
+  --    transaction below W had finished), so it is left out here and delivered by the next session.
+  select pg_catalog.string_agg(pg_catalog.format(
+    'select s.ord, %L::text as t, x.id, x.txid, x.revision, x.deleted, x.data from pg_catalog.jsonb_to_recordset($1) as s(t text, id uuid, txid text, ord int) '
+    'join public.%I x on x.owner_id = $2 and x.id = s.id and x.txid = s.txid::xid8 where s.t = %L', e.name, e.name, e.name), ' union all ' order by e.ord)
+    into v_sql from private.entity_tables e;
+  execute 'select coalesce(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(''table'', u.t, ''id'', u.id, ''txid'', u.txid::text, '
+          '''revision'', u.revision, ''deleted'', u.deleted, ''data'', u.data) order by u.ord), ''[]''::jsonb) from (' || v_sql || ') u'
+    into v_rows using v_sel, v_uid;
 
   if v_more then
     return pg_catalog.jsonb_build_object('rows', v_rows, 'watermark', v_w::text, 'page_bytes', v_bytes, 'next_page_token',

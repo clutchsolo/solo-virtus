@@ -113,13 +113,14 @@ describe('initialization coordination (A32) and request limits', () => {
     await asUser(B, 'sv_register_device', PROTOCOL, d1, 'phone');
     await asUser(B, 'sv_register_device', PROTOCOL, d2, 'laptop');
     expect(await errorOf(asUser(B, 'sv_apply_changes', PROTOCOL, d1, [await envelope('meal_logs', 'insert', make.meal(), null)]))).toMatch(/sv:not_initialized/);
-    expect(await asUser(B, 'sv_begin_initial_upload', PROTOCOL, d1, false)).toMatchObject({ status: 'claimed' });
+    const claim = await asUser<{ status: string; init_id: string }>(B, 'sv_begin_initial_upload', PROTOCOL, d1, false);
+    expect(claim.status).toBe('claimed');
     expect(await asUser(B, 'sv_begin_initial_upload', PROTOCOL, d2, false)).toMatchObject({ status: 'in_progress_elsewhere', device_id: d1 });
     expect(await errorOf(asUser(B, 'sv_apply_changes', PROTOCOL, d2, [await envelope('meal_logs', 'insert', make.meal(), null)]))).toMatch(/sv:not_initialized/);
     const meal = make.meal();
-    expect((await apply(B, d1, [await envelope('meal_logs', 'insert', meal, null)]))[0]!.status).toBe('applied');
+    expect((await apply(B, d1, [await envelope('meal_logs', 'insert', meal, null)], claim.init_id))[0]!.status).toBe('applied');
     const { init_id } = await asUser<{ init_id: string }>(B, 'sv_account_status', PROTOCOL);
-    const snap = await snapshotDigest([{ table: 'meal_logs', id: meal.id }]);
+    const snap = await snapshotDigest([{ table: 'meal_logs', row: meal }]);
     expect(await errorOf(asUser(B, 'sv_complete_initial_upload', PROTOCOL, d2, init_id, snap.count, snap.digest))).toMatch(/sv:stale_initialization/);
     expect(await asUser(B, 'sv_complete_initial_upload', PROTOCOL, d1, init_id, snap.count, snap.digest)).toMatchObject({ status: 'initialized' });
     expect(await asUser(B, 'sv_begin_initial_upload', PROTOCOL, d2, false)).toMatchObject({ status: 'has_data' });

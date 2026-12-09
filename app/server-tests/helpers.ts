@@ -141,14 +141,16 @@ export async function readyDevice(who: Account, label = 'test device'): Promise<
   return device;
 }
 
-/** The client's declared snapshot for completing an initial upload (F14): count + SHA-256 of sorted "table/id" lines. */
-export async function snapshotDigest(rows: { table: string; id: string }[]): Promise<{ count: number; digest: string }> {
-  const lines = rows.map((r) => `${r.table}/${r.id}`).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+/** The client's declared snapshot for completing an initial upload (F14, F14a): count + SHA-256 of the sorted lines
+ *  "table/id/<SHA-256 of the record's canonical JSON>", so completion verifies the intended contents. */
+export async function snapshotDigest(rows: { table: string; row: Record<string, unknown> }[]): Promise<{ count: number; digest: string }> {
+  const lines = (await Promise.all(rows.map(async (r) => `${r.table}/${r.row.id as string}/${await sha256Hex(canonicalJson(r.row))}`))).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   return { count: lines.length, digest: await sha256Hex(lines.join('\n')) };
 }
 
-export async function apply(who: Account, device: string, ops: Envelope[]): Promise<Result[]> {
-  const r = await asUser<ApplyResponse>(who, 'sv_apply_changes', PROTOCOL, device, ops);
+/** Push envelopes; `initId` binds an initialization upload to its claim (F14a), ordinary sync sends none. */
+export async function apply(who: Account, device: string, ops: Envelope[], initId: string | null = null): Promise<Result[]> {
+  const r = await asUser<ApplyResponse>(who, 'sv_apply_changes', PROTOCOL, device, ops, initId);
   return r.results;
 }
 

@@ -127,13 +127,13 @@ describe('F14: initial upload claims, take-over and completion', () => {
     const begin = await asUser<Begin>(B, 'sv_begin_initial_upload', PROTOCOL, d1, false);
     expect(begin).toMatchObject({ status: 'claimed', generation: 1, existing_rows: 0 });
     const meals = [make.meal('1'), make.meal('2'), make.meal('3')];
-    const snap = await snapshotDigest(meals.map((m) => ({ table: 'meal_logs', id: m.id })));
-    await apply(B, d1, [await envelope('meal_logs', 'insert', meals[0]!, null)]);
+    const snap = await snapshotDigest(meals.map((m) => ({ table: 'meal_logs', row: m })));
+    await apply(B, d1, [await envelope('meal_logs', 'insert', meals[0]!, null)], begin.init_id);
     expect(await asUser(B, 'sv_complete_initial_upload', PROTOCOL, d1, begin.init_id, snap.count, snap.digest)).toMatchObject({ status: 'incomplete', server_row_count: 1 });
     expect(await asUser(B, 'sv_account_status', PROTOCOL)).toMatchObject({ state: 'initializing' });
     // The same device resumes its claim (same init id) and finishes the upload.
     expect(await asUser<Begin>(B, 'sv_begin_initial_upload', PROTOCOL, d1, false)).toMatchObject({ status: 'resumed', init_id: begin.init_id, existing_rows: 1 });
-    await apply(B, d1, await Promise.all(meals.slice(1).map((m) => envelope('meal_logs', 'insert', m, null))));
+    await apply(B, d1, await Promise.all(meals.slice(1).map((m) => envelope('meal_logs', 'insert', m, null))), begin.init_id);
     expect(await asUser(B, 'sv_complete_initial_upload', PROTOCOL, d1, begin.init_id, snap.count, snap.digest)).toMatchObject({ status: 'initialized', row_count: 3 });
     expect(await asUser(B, 'sv_complete_initial_upload', PROTOCOL, d1, begin.init_id, snap.count, snap.digest)).toMatchObject({ status: 'initialized' });
     expect(await asUser(B, 'sv_account_status', PROTOCOL)).toMatchObject({ state: 'initialized', row_count: 3, digest: snap.digest });
@@ -143,24 +143,24 @@ describe('F14: initial upload claims, take-over and completion', () => {
     const { B, d1, d2 } = await account('f14-takeover');
     const first1 = await asUser<Begin>(B, 'sv_begin_initial_upload', PROTOCOL, d1, false);
     const fromD1 = [make.meal('d1 a'), make.meal('d1 b')];
-    await apply(B, d1, await Promise.all(fromD1.map((m) => envelope('meal_logs', 'insert', m, null))));
+    await apply(B, d1, await Promise.all(fromD1.map((m) => envelope('meal_logs', 'insert', m, null))), first1.init_id);
     // Without explicit take-over, the second device is told to wait.
     expect(await asUser<Begin>(B, 'sv_begin_initial_upload', PROTOCOL, d2, false)).toMatchObject({ status: 'in_progress_elsewhere', device_id: d1, existing_rows: 2 });
     const take = await asUser<Begin>(B, 'sv_begin_initial_upload', PROTOCOL, d2, true);
     expect(take).toMatchObject({ status: 'claimed', taken_over: true, generation: 2, existing_rows: 2 });
     expect(take.init_id).not.toBe(first1.init_id);
     // The stale claim: no more uploads, no completion.
-    expect(await errorOf(asUser(B, 'sv_apply_changes', PROTOCOL, d1, [await envelope('meal_logs', 'insert', make.meal('late'), null)]))).toMatch(/sv:not_initialized/);
-    const d1snap = await snapshotDigest(fromD1.map((m) => ({ table: 'meal_logs', id: m.id })));
+    expect(await errorOf(apply(B, d1, [await envelope('meal_logs', 'insert', make.meal('late'), null)], first1.init_id))).toMatch(/sv:stale_initialization/);
+    const d1snap = await snapshotDigest(fromD1.map((m) => ({ table: 'meal_logs', row: m })));
     expect(await errorOf(asUser(B, 'sv_complete_initial_upload', PROTOCOL, d1, first1.init_id, d1snap.count, d1snap.digest))).toMatch(/sv:stale_initialization/);
     // The new claimant uploads its own snapshot; declaring only that is incomplete (d1's records exist).
     const fromD2 = [make.meal('d2 a')];
-    await apply(B, d2, [await envelope('meal_logs', 'insert', fromD2[0]!, null)]);
-    const own = await snapshotDigest(fromD2.map((m) => ({ table: 'meal_logs', id: m.id })));
+    await apply(B, d2, [await envelope('meal_logs', 'insert', fromD2[0]!, null)], take.init_id);
+    const own = await snapshotDigest(fromD2.map((m) => ({ table: 'meal_logs', row: m })));
     expect(await asUser(B, 'sv_complete_initial_upload', PROTOCOL, d2, take.init_id, own.count, own.digest)).toMatchObject({ status: 'incomplete', server_row_count: 3 });
     // Reconciliation: d2 downloads what already exists (a pull is allowed during initialization), merges, declares all.
-    const page = await asUser<{ rows: { table: string; id: string }[] }>(B, 'sv_pull_changes', PROTOCOL, d2, '0', null, 1000);
-    const all = await snapshotDigest(page.rows);
+    const page = await asUser<{ rows: { table: string; data: Record<string, unknown> }[] }>(B, 'sv_pull_changes', PROTOCOL, d2, '0', null, 1000);
+    const all = await snapshotDigest(page.rows.map((r) => ({ table: r.table, row: r.data })));
     expect(all.count).toBe(3);
     expect(await asUser(B, 'sv_complete_initial_upload', PROTOCOL, d2, take.init_id, all.count, all.digest)).toMatchObject({ status: 'initialized', row_count: 3 });
   });
@@ -170,8 +170,8 @@ describe('F14: initial upload claims, take-over and completion', () => {
     const begin = await asUser<Begin>(B, 'sv_begin_initial_upload', PROTOCOL, d1, false);
     const m = make.meal('in flight');
     const upload = await UserTx.begin(B);
-    await upload.call('sv_apply_changes', PROTOCOL, d1, [await envelope('meal_logs', 'insert', m, null)]);
-    const snap = await snapshotDigest([{ table: 'meal_logs', id: m.id }]);
+    await upload.call('sv_apply_changes', PROTOCOL, d1, [await envelope('meal_logs', 'insert', m, null)], begin.init_id);
+    const snap = await snapshotDigest([{ table: 'meal_logs', row: m }]);
     const completing = await UserTx.begin(B);
     const pid = (await completing.client.query('select pg_backend_pid() p')).rows[0].p as number;
     const pending = completing.call('sv_complete_initial_upload', PROTOCOL, d1, begin.init_id, snap.count, snap.digest);

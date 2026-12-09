@@ -30,13 +30,13 @@ describe('Profile A storage', () => {
     let applied = 0;
     for (let i = 0; i < ordered.length; i += 500) {
       const ops: Envelope[] = await Promise.all(ordered.slice(i, i + 500).map(({ table, row }) => envelope(table, row.deleted_at ? 'delete' : 'insert', row, null)));
-      const res = await apply(A, dev, ops);
+      const res = await apply(A, dev, ops, begin.init_id);
       const bad = res.filter((r) => r.status !== 'applied');
       expect(bad, JSON.stringify(bad.slice(0, 3))).toEqual([]);
       applied += res.length;
     }
     const upload_s = (Date.now() - t1) / 1000;
-    const snap = await snapshotDigest(ordered.map(({ table, row }) => ({ table, id: row.id })));
+    const snap = await snapshotDigest(ordered.map(({ table, row }) => ({ table, row })));
     expect(await asUser(A, 'sv_complete_initial_upload', PROTOCOL, dev, begin.init_id, snap.count, snap.digest)).toMatchObject({ status: 'initialized' });
 
     // A year of representative changes: meal renames, set completions toggled, set deletions, and restores.
