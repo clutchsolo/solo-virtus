@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### V1.2 M3a — review corrections F13–F18 (AUTH-12, PR #8)
+- **F13:** record schema versions are a per-protocol client capability; no replace, restore or downgrade of newer records by older clients; update and delete merge, and merged updates are validated; `update_required` keeps the op id free.
+- **F14:** initialization claims have an `init_id` and generation; take-over is explicit; stale claims can't upload or complete; completion requires the exact declared snapshot (count + digest) and waits for in-flight uploads.
+- **F15:** read policies also require the allowlist (`sv_auth.is_allowed()`); revocation stops direct reads and every RPC.
+- **F16:** the envelope fingerprint includes `local_revision` (which must equal `payload.revision`).
+- **F17:** within a transaction, live rows come parents-first and tombstones children-first; contract fixtures; M3c client contract documented.
+- **F18:** 1.5 MiB record limit, 2 MiB page byte budget, actionable `record_too_large`; large-program and full-download measurements.
+- Lint: 0 warnings (explicit casts). 68 database tests.
+
 ### V1.2 M3a — database security and sync server (AUTH-11, PR #8, under review)
 - **Supabase migrations:**
   - owner-scoped tables with generated key/parent columns;

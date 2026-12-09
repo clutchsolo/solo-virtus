@@ -1,6 +1,6 @@
 # M3 Proposal — Authentication, database security and synchronization
 
-_Status: **APPROVED with refinements A25–A34 (AUTH-11, 2026-12-09).** Owner decisions O3-1…O3-10 approved. **Only M3a** (server side, disposable CI databases) is authorized; M3b–M3d each need their own authorization. **M3a is implemented in PR #8 (§11), awaiting independent review; not merged.** Where this document and older text in `ARCHITECTURE.md` §5–§6 or `DATABASE_SCHEMA.md` §5–§6 differ, **§10 (refinements) wins**, then the rest of this document._
+_Status: **APPROVED with refinements A25–A34 (AUTH-11, 2026-12-09).** Owner decisions O3-1…O3-10 approved. **Only M3a** (server side, disposable CI databases) is authorized; M3b–M3d each need their own authorization. **M3a is implemented in PR #8 (§11), with review corrections F13–F18 (§12); awaiting review, not merged.** Where this document and older text in `ARCHITECTURE.md` §5–§6 or `DATABASE_SCHEMA.md` §5–§6 differ, **§10 (refinements) wins**, then the rest of this document._
 
 **IDs:** D5, D6, D12, D13, D14, D17, D29–D32, A3, A4, A7, A8, A15, A17, A19, A21–A24, O-1, O-5, AUTH-8 (F7, F9, F10). Builds on `ARCHITECTURE.md` §5–§6 and `DATABASE_SCHEMA.md` §2–§6, which already describe the proposed sync design. This document reconciles them with what M2 actually built, and turns them into stages with tests.
 
@@ -546,7 +546,7 @@ Locking is not encryption, and it doesn't protect against anyone with full acces
   - idempotency records, audit history and sync bookkeeping;
   - repeated edits.
 
-## 11. M3a as implemented (PR #8, for review)
+## 11. M3a as implemented (PR #8, for review; corrected by §12)
 
 ### 11.1 Files
 | Path | What it is |
@@ -679,3 +679,74 @@ Against the Free plan's 500 MB, that's about **9 %** after three years. Idempote
 - **`sv_apply_changes` doesn't touch the device row.** Its row lock made a device's pushes and acknowledgements wait for each other; the feed tests found this. `last_seen` is updated by register and acknowledge.
 - **The UTF-16 length rule was removed** (see 11.8).
 - **`canonical_json` and `program_issue` are declared STABLE**, as the database linter requires.
+
+## 12. Review corrections F13–F18 (AUTH-12, PR #8)
+
+ChatGPT's review of PR #8 at `5960e8d` raised F13–F18. Each finding was **reproduced first** by a temporary test file run against the uncorrected server: CI run 48389631216 on head `404f70e`, where all 6 tests failed as expected. Then each was corrected, and permanent tests replace the reproductions (`server-tests/review.test.ts`, 15 tests). **Where this section differs from §11, this section wins.**
+
+| Finding | Reproduced (uncorrected server) | Correction |
+|---|---|---|
+| **F13** client-specific schema compatibility | A protocol-1 `replace` over a synthetic schema-2 record was **applied** (downgrade, field loss) | `private.protocol_versions` lists the record schema versions each protocol understands. Whole-record `replace`/`undelete` of a stored version outside the client's set is `update_required`; a lower payload version than the stored one is `schema_downgrade`; inserts are limited to the client's versions. `update` and `delete` **merge** into the stored record (its version and unknown fields survive), and the merged update is validated against its own schema. An `update_required` refusal releases the op-id claim, so the pending change can be sent again after the device updates |
+| **F14** initial upload take-over and completion | Completing after uploading 1 of 3 snapshot records marked the account **initialized** | Each claim gets a new `init_id` and `generation`. The same device re-claiming gets `resumed`; another device needs an explicit take-over. A stale claim can neither upload (`not_initialized`) nor complete (`stale_initialization`). **Completion** needs the current `init_id` and a declared snapshot (record count + SHA-256 of sorted `table/id` lines) that equals the server's rows exactly, otherwise `incomplete` with the server's count and digest. It takes the account lock `FOR UPDATE`, which waits for in-flight uploads (they hold it `FOR SHARE`). It is idempotent after success |
+| **F15** consistent authorization | A revoked account could still **read its rows** directly | Every read policy is `owner_id = auth.uid() and sv_auth.is_allowed()`. `sv_auth.is_allowed()` is a `SECURITY DEFINER` function in its own schema (not served by the Data API) that answers only for the caller. The allowlist table stays unreachable |
+| **F16** envelope integrity | Reusing an op id with a different `local_revision` was **accepted as a replay** | The fingerprint covers `table, row_id, op, base_revision, payload, local_revision`. `local_revision` must be a positive integer equal to `payload.revision`. A reused op id with any changed field is `op_id_reused`. Replays return the stored result; **only `replayed` (added) and `server_row` (the current state, for conflicts) may differ** |
+| **F17** dependency-aware pull | A parent and child written in one transaction arrived **child first** (table-name order) | The page key is `(txid, rank, id)`. Within one transaction, live records come **parents first** (rank = dependency order) and tombstones **children first** (rank = 100 − order). Across transactions the order stays the lossless transaction order, so a child can still precede its parent's newer version; the client contract below handles that |
+| **F18** bounded responses | One pull response was **6.0 MB** (twenty 300 KB records) | Record limit 1.5 MiB (checked on write as `too_large`; on read a larger record raises `sv:record_too_large: <table>/<id>`, never skipped, and the cursor can't pass it). Page budget 2 MiB of record JSON, always at least one record. Request limit 2 MiB. Pagination stays deterministic because the next token starts after the last record actually returned |
+
+### 12.1 Contract changes (protocol 1)
+- `sv_begin_initial_upload(p_protocol, p_device_id, p_take_over)` returns:
+  - `claimed {init_id, generation, taken_over, existing_rows}`;
+  - `resumed {init_id, generation, existing_rows}`;
+  - `in_progress_elsewhere {device_id, started_at, existing_rows}`;
+  - `has_data`.
+- `sv_complete_initial_upload(p_protocol, p_device_id, p_init_id, p_row_count, p_digest)` returns `initialized {row_count}` or `incomplete {server_row_count, server_digest}`. Error: `sv:stale_initialization`.
+- `sv_account_status` adds `init_id`, `generation`, `row_count`, `digest`, and the client's `schema_versions`.
+- `sv_pull_changes` adds `page_bytes`. Error: `sv:record_too_large`.
+- **New result reasons:** `too_large`, `schema_downgrade`. `update_required` is now also returned per operation, and is never stored as final.
+
+### 12.2 Client responsibilities for M3c (not implemented in M3a)
+- **Initialization (F14):**
+  1. Keep a durable `init_id` and the snapshot list.
+  2. Upload with deterministic op ids.
+  3. Complete with the snapshot's count and digest. On `incomplete`, compare with the manifest, upload what's missing, download what's extra (records accepted from an earlier claim), merge, and retry.
+  4. Keep pre-binding outbox entries until the server confirms the matching records.
+- **Recovery when the initializing device is permanently gone:** another device takes over explicitly (`p_take_over = true`), receives the existing record count, downloads them (pulling is allowed while initializing), merges them with its own snapshot, uploads the difference and completes with the union. Records the lost device had uploaded are never discarded.
+- **Pull (F17, A30):**
+  - Apply each page in one local transaction together with a `sync_deferred` store.
+  - A record whose parent is missing or deleted locally, or a pulled tombstone whose local record still has live children, is kept durably in that store with both versions, never dropped or forced.
+  - Deferred records are retried after every page and every session. The cursor may advance past them only because they're durably kept.
+  - An interrupted pull keeps its deferred records and repeats the session.
+  - Applying a pulled record creates history but no outbox entry.
+  - **Acceptance tests (M3c):** child before parent across transactions; a dependency split across pages; parent and child in one transaction; parent and child tombstones; a tombstone for a parent the client never had; a parent deleted on the server while the client has a pending child edit; interruption between page and acknowledgement.
+- **Responses (F18):** handle `record_too_large` as a stop (report it; don't acknowledge). Send at most 2 MiB per push and 1.5 MiB per record.
+
+### 12.3 Guarantees: API users vs the database administrator
+- **Ordinary API users** (the publishable key with any signed-in or anonymous session) can only:
+  - read their own rows, while allowed;
+  - call the eight RPCs.
+
+  Every write goes through validation, ownership, idempotency and the triggers.
+- **The database owner role** (`postgres`, used by migrations and the RPCs) bypasses RLS and could write rows directly. Even then, the triggers still enforce:
+  - revision/txid stamping;
+  - no hard deletes;
+  - immutability;
+  - dependency integrity;
+  - audit history.
+
+  Row **validation**, idempotency and the initialization rules apply only on the RPC path. A direct write by the owner can store a record the RPCs would refuse; the oversized-record test does exactly that to prove the pull reports it.
+- **A Supabase superuser** can disable triggers. Protecting against the hosting operator is out of scope (it's a trust assumption, as for any hosted database).
+
+### 12.4 Lint
+- **Before:** the 9 warnings were 5 implicit conversions of string constants in `RETURN` statements and declarations (`'[]'` and `'{...}'` to `jsonb`, `'{}'` to `text[]`) and 4 in `program_issue`'s declarations. All were well-defined conversions with no behavioural effect.
+- **After:** all were made explicit (`::jsonb`, `::text[]`). Lint now reports **0 warnings and 0 errors**.
+
+### 12.5 Measurements after the corrections (CI run 48392431766)
+| Item | Result |
+|---|---|
+| Large valid program (realistic program + 1,500 extra exercises and prescriptions) | 0.87 MB; accepted and transferable |
+| Program near the schema maxima (2,000 exercises, 5,000 prescriptions) | 2.27 MB; refused cleanly (`payload_too_large`) |
+| Twenty 300 KB records | 4 pages; largest response 1.8 MB; every record exactly once |
+| Profile A full download by a new device | 21,314 records in 22 pages; largest page 0.80 MB; 16.0 MB total; 12.8 s |
+| Profile A storage (with the same representative edits, all indexes, tombstones, idempotency records, audit history and bookkeeping) | **43.6 MB** for three years (≈ 14.5 MB per year): entities 27.0 MB, `processed_ops` 14.5 MB, `row_history` 2.0 MB |
+
+The earlier 43.1 MB measurement already included the representative edits, all indexes and the bookkeeping. The +0.5 MB comes from the larger fingerprint input and run-to-run variation, not from anything previously left out.

@@ -1,6 +1,6 @@
 # Handoff
 
-_Last updated: 2026-12-09 by Claude Code. **M1** `64011cd`. **M2a** `68f2ffb`. **M2b** `eb9b233` (AUTH-10). **M3 planning merged** as `27e13cd` (PR #7, AUTH-11). **M3a implemented** on `feat/v1.2-m3a-server`; **PR #8 is open for ChatGPT's independent review, not merged.** M3b–M3d aren't authorized. No hosted Supabase project exists or is connected. The V1.2 app is not deployed._
+_Last updated: 2026-12-09 by Claude Code. **M1** `64011cd`. **M2a** `68f2ffb`. **M2b** `eb9b233` (AUTH-10). **M3 planning merged** as `27e13cd` (PR #7, AUTH-11). **M3a implemented** on `feat/v1.2-m3a-server`, with **review corrections F13–F18 (AUTH-12)**; **PR #8 is open for re-review, not merged.** M3b–M3d aren't authorized. No hosted Supabase project exists or is connected. The V1.2 app is not deployed._
 
 ## Current state
 
@@ -150,6 +150,26 @@ Details, contracts and measurements: `M3_PROPOSAL.md` §11.
 3. A long-running transaction anywhere in the database delays every device's pull. Measured as a delay, never a loss.
 4. Supabase's hosted security advisor wasn't available (there is no hosted project). The local equivalents used are the CLI linter and the privilege tests.
 5. The idempotency records' size is the measured cost of keeping them forever (A26). Any pruning needs a separate protocol and approval.
+
+## M3a review corrections F13–F18 (AUTH-12)
+
+**Reproduction first:** temporary `server-tests/repro.test.ts`, CI run 48389631216 on `404f70e`. All 6 reproduction tests failed on the uncorrected server:
+- **F13:** a protocol-1 replace over schema 2 was applied;
+- **F14:** an account was initialized with 1 of 3 records;
+- **F15:** a revoked account still read its rows;
+- **F16:** an altered `local_revision` was accepted as a replay;
+- **F17:** a child arrived before its parent;
+- **F18:** a 6.0 MB response.
+
+**Corrections:** commit `7b3357d` (details in `M3_PROPOSAL.md` §12). CI run 48392431766 passed all three jobs on the first try after the corrections:
+- **68/68 database tests**, including 15 new in `review.test.ts`;
+- unit 260;
+- e2e 60 (+17 skipped by design);
+- V1 suite passed;
+- migrations replay cleanly, no schema drift;
+- **lint 0 warnings, 0 errors**.
+
+**Storage (unchanged baseline):** 43.6 MB for three years. Full Profile A download: 22 pages, largest 0.80 MB, 16.0 MB in 12.8 s.
 
 ## M2b iPhone acceptance (AUTH-9, 2026-12-09)
 

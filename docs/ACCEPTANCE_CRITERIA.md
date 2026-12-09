@@ -150,7 +150,7 @@ Equality is **logical** (records and blobs), never physical IndexedDB bytes.
 
 ## M3a — database security and sync server (AUTH-11)
 
-All run in a disposable Supabase stack inside GitHub Actions, with synthetic data only. **Status:** implemented in PR #8 and passing in CI (53 database tests; results in `M3_PROPOSAL.md` §11 and HANDOFF). The boxes stay unticked until independent review and owner acceptance.
+All run in a disposable Supabase stack inside GitHub Actions, with synthetic data only. **Status:** implemented in PR #8 with review corrections F13–F18, passing in CI (68 database tests; results in `M3_PROPOSAL.md` §11–§12 and HANDOFF). The boxes stay unticked until independent review and owner acceptance.
 
 - [ ] Fresh migration succeeds; reset/replay succeeds; no schema drift; generated validation schemas match the client's zod schemas.
 - [ ] Privileges and RLS:
@@ -174,3 +174,12 @@ All run in a disposable Supabase stack inside GitHub Actions, with synthetic dat
 - [ ] Measured database size for Profile A with repeated edits, tombstones and bookkeeping.
 - [ ] Security advisor or equivalent lint results reported.
 - [ ] M1/M2 regression tests, the V1 suite, privacy and secret scans, dependency audit, CI, and the production V1.1 check.
+- [ ] Review corrections (AUTH-12):
+  - **F13** forward-compatibility tests with a synthetic schema 2;
+  - **F14** claim, take-over, stale-claim and completion tests, including completion waiting for an in-flight upload;
+  - **F15** revocation tests (direct reads and every RPC);
+  - **F16** fingerprint and replay-contract tests;
+  - **F17** dependency-order and pull-contract fixtures;
+  - **F18** byte-budget pagination, oversized-record refusal, and large-program and Profile A download measurements.
+
+  M3c client acceptance requirements are in `M3_PROPOSAL.md` §12.2.
