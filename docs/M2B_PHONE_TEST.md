@@ -43,7 +43,7 @@ Safari only gives the app the features it needs (Web Crypto, used for every chec
 
 **Why the test certificate is safe to trust temporarily:**
 - It is valid for **7 days** and only for **one address** (the computer's hotspot address). That limit is written into the certificate as a "name constraint".
-- Its private key is **deleted** the moment the server certificate is made, so nothing else can ever be signed with it.
+- Its private key file is **deleted** (an ordinary file deletion, not guaranteed secure erasure) as soon as the server certificate is made, so the helper keeps no way to sign anything else with it.
 - Only the public certificate goes to the phone. You check its fingerprint on the iPhone against the one printed on the computer before trusting it.
 - **[UNVERIFIED]** whether iOS enforces the name constraint. The deleted key is the main protection either way.
 
@@ -54,7 +54,12 @@ Safari only gives the app the features it needs (Web Crypto, used for every chec
 - allows read requests only, refuses `..` paths, sends `no-store`;
 - stops by itself after 2 hours (`--minutes`, at most 240).
 
-It was checked on `127.0.0.1` with the same certificate type: app, assets and test files load; seven path-escape attempts got 404; POST got 405; other addresses were refused; the unsigned connection was rejected; it stopped on time. **Not yet tried with Safari.**
+It was checked on `127.0.0.1` with the same certificate type: app, assets and test files load; seven path-escape attempts got 404; POST got 405; other addresses were refused; the unsigned connection was rejected; it stopped on time. It was then **used with Safari** on an iPhone in the AUTH-9 acceptance run (2026-12-09).
+
+**Before the next use** (AUTH-10 PH-1, PH-2, PH-4):
+- make sure a failed certificate step also removes the temporary signing key;
+- harden the outside-repository folder check against symbolic links and junctions;
+- reword the helper's "key deleted" message as an ordinary file deletion.
 
 ## iPhone setup (only after the owner approves)
 

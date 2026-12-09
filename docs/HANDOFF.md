@@ -1,6 +1,6 @@
 # Handoff
 
-_Last updated: 2026-12-09 by Claude Code. **M1** `64011cd`. **M2 planning** `a51977a`. **M2a merged** (PR #5 → `68f2ffb`, AUTH-6). **M2b implemented, with review corrections F7–F12 applied (AUTH-8)**. ChatGPT approved the corrections for phone acceptance, and **iPhone acceptance passed 15/15 (owner-reported, 2026-12-09, AUTH-9)**. PR #6 on `feat/v1.2-m2b-migration-backup` is open for final review. **Do not merge it, or start M3, without authorization.** The V1.2 app is not deployed._
+_Last updated: 2026-12-09 by Claude Code. **M1** `64011cd`. **M2a** merged `68f2ffb` (AUTH-6). **M2b merged `eb9b233`** (PR #6 at reviewed head `3bf1a2b`, AUTH-10), after review corrections F7–F12 (AUTH-8) and iPhone acceptance 15/15, owner-reported (AUTH-9). **M3 planning** is on branch `docs/m3-planning` (`M3_PROPOSAL.md`), awaiting independent review. **No M3 implementation is authorized.** The V1.2 app is not deployed._
 
 ## Current state
 
@@ -10,12 +10,13 @@ _Last updated: 2026-12-09 by Claude Code. **M1** `64011cd`. **M2 planning** `a51
 | Docs | PR #2 merged as **`d730877`** (AUTH-2). Q1–Q4 are recorded as D21–D24 in `DECISIONS.md`. |
 | **M1** | **Done.** PR #3 merged at reviewed head `57d8e5a` → merge **`64011cd`**. The merge tree is identical to `57d8e5a`. CI passed on the reviewed head. |
 | **M2a** | **Merged:** PR #5 at reviewed head `b4ab093` → `68f2ffb` (merge tree identical). V1.1 live file unchanged after the Pages build. |
-| **M2b** | **Implemented; review corrections F7–F12 applied (AUTH-8). PR #6 open, not merged.** V1 import, backup/restore, parity, Data screen. See "M2b" and "AUTH-8 corrections" below. Phone procedure: `M2B_PHONE_TEST.md`; **iPhone: 15/15 passed, owner-reported (2026-12-09)**; Android not run. |
+| **M2b** | **Merged:** PR #6 at reviewed head `3bf1a2b` → `eb9b233` (merge tree identical, AUTH-10). Review corrections F7–F12 (AUTH-8). V1 import, backup/restore, parity, Data screen. See "M2b" and "AUTH-8 corrections" below. Phone procedure: `M2B_PHONE_TEST.md`; **iPhone: 15/15 passed, owner-reported (2026-12-09)**; Android not run. |
 | Private program | **Current: `Documents\solo-virtus-private\solo-virtus-training\v1.2\`** (AUTH-5 T1–T6). `v1.1\` and the original matrix are kept unchanged. Validated with the M2a schema and resolver. |
 | Private files | **Outside the repository** at `Documents\solo-virtus-private\` (moved by the owner; verified 2026-12-07). It holds `solo-virtus-specification/`, `solo-virtus-backups/`, `solo-virtus-artwork/`, `solo-virtus-training/`, `OWNER_PROFILE.md`, `V1.2_PROGRAM_APPROVAL.md` and `M2_TRAINING_MATRIX_RECONCILIATION.md`. The repo no longer has a `private/` or `solo-virtus-private/` folder; the defensive `.gitignore` rules stay. |
 | V1.1 phone acceptance | **All 11 tests passed, owner-reported** (D27) |
 | Production artwork | Four concepts approved, kept in the external private directory. **Not integrated** (D28). |
 | GitHub Pages side effect | Pages serves `main`'s whole tree, so `/solo-virtus/app/` returns the **unbuilt** `app/index.html` (blank page, no working app, no private data). Source was already public on GitHub. Decision O-9 in `M2_PROPOSAL.md`. |
+| **M3** | **Planning only** (AUTH-10): `M3_PROPOSAL.md` on `docs/m3-planning`. Environment: Windows 11 Home ARM64, hypervisor present, **no WSL, Docker or Supabase CLI**. |
 | Supabase / Garmin | Not configured / no credentials |
 
 ## M1: what exists (`app/`)
@@ -274,13 +275,25 @@ Screenshots (synthetic clock, empty state): `docs/screenshots/m1/`, including th
 ## Tooling
 - **Node v26.14.0 (LTS "Lithium") win32-arm64**, npm 11.21.3, at `C:\Program Files\nodejs`. A new terminal picks it up; older sessions may need the full path.
 - Git 2.56.1, gh 2.106.1, Python 3.12.10.
-- Docker and WSL not installed (D12 assessment unchanged; needed only from M3).
+- Docker, WSL and the Supabase CLI are not installed. Re-assessed read-only on 2026-12-09 (`M3_PROPOSAL.md` §2); the proposal avoids installing them.
 - **GitHub:** secret scanning and push protection are already **enabled** (free for public repos; verified via the API).
 
 ## Owner actions
 1. ~~V1.1 phone acceptance~~: done, all 11 tests passed (owner-reported). Keep exporting backups regularly.
 2. ~~Move private folders out of the repo~~: **done by the owner** (now `Documents\solo-virtus-private\`). Previously recommended: move `solo-virtus-private\` out of the repo folder, e.g. to `Documents\SOLO-Virtus\`. They are git-ignored, but anything inside the repo folder can still be exposed by a local web server (the V1 test server and `python -m http.server` serve the repo root) or by a future deploy step that copies the folder. `private/` is likewise served by those local servers; keep the Python server on 127.0.0.1.
 3. **After the iPhone test:** once your Wi-Fi is back, reconnect the computer to it and turn the iPhone's Personal Hotspot off. The two broad "Node.js JavaScript Runtime" firewall rules stay disabled (AUTH-9). To restore them: `Get-NetFirewallRule -DisplayName "Node.js JavaScript Runtime" | Enable-NetFirewallRule` (administrator).
+
+## M2b merge verification (AUTH-10, 2026-12-09)
+- **Preflight:**
+  - PR #6 head `3bf1a2b` (local = remote = the reviewed head), mergeable/CLEAN;
+  - CI run 48365898187 passed both jobs;
+  - changes only in `app/` and `docs/` (47 files); `index.html` and `tests/` identical to `main`;
+  - privacy and secret scans: 0 hits; no keys, certificates or backups tracked;
+  - no phone-test leftovers (firewall rules, listeners, test folder, processes); the broad Node.js rules stay disabled.
+- **Merged with `--match-head-commit`** → **`eb9b233`**, parents `68f2ffb` + `3bf1a2b`. `git diff 3bf1a2b eb9b233` is empty.
+- **After the Pages build (success):**
+  - the live `index.html` md5 `02a7ba4a…` equals `bca168e`, so V1.1 is unchanged;
+  - `/app/` still serves only the unbuilt `app/index.html` (blank page, O-9), and `/app/dist/` returns 404, so no built V1.2 app is deployed.
 
 ## M1 merge verification (2026-12-07)
 - **PR #3 before merge:** head `57d8e5a` (the reviewed revision), mergeable/CLEAN, both CI jobs passed.
@@ -295,10 +308,11 @@ Screenshots (synthetic clock, empty state): `docs/screenshots/m1/`, including th
 - **iPhone download truncation** (test 6, first try): cause not determined; the procedure now checks sizes.
 - **Long main-thread blocks** of up to about 1.9 s during export and restore. Acceptable for now; it could move to a worker later (not authorized).
 - **Copied import ledgers:** after a restore into another profile, the copied V1-import ledgers show an "Undo…" button that would undo nothing, because the restored rows belong to the restore. This is harmless, but it can confuse; the phone procedure orders its tests around it.
-- **One unexplained `data.spec.ts` failure** in one full run; it didn't recur in three later runs.
+- **One unexplained `data.spec.ts` failure** in one full run; it didn't recur in three later runs (TD-3, monitored).
+- **Accepted debt and phone-helper follow-ups:** TD-1…TD-10 and PH-1…PH-4 in `DECISIONS.md` (AUTH-10).
 
 ## Next steps
-1. ChatGPT independently reviews the corrected PR #6.
-2. ~~Physical-phone acceptance~~: iPhone done (15/15, owner-reported). Android optional.
-3. The owner explicitly authorizes the merge; M3 (auth, Supabase, sync) needs its own authorization.
-4. Importing the owner's real V1 backup needs separate explicit authorization (not done).
+1. ChatGPT independently reviews `M3_PROPOSAL.md` (branch `docs/m3-planning`).
+2. The owner decides O3-1…O3-10 and authorizes (or not) **M3a** only.
+3. Before the phone-test helper is used again: PH-1, PH-2 and PH-4 (AUTH-10).
+4. Importing the owner's real V1 backup still needs separate explicit authorization (not done).

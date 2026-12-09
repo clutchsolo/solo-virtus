@@ -237,6 +237,51 @@ ChatGPT reviewed the AUTH-8 corrections and approved physical-phone acceptance. 
 
 The owner ran administrator commands and iPhone settings personally. No public internet exposure, no private data, no paid service. The owner also approved committing the reusable helper (`app/scripts/phone-test.mjs`) and the sanitized instructions to PR #6. Merge and M3 still need explicit authorization.
 
+## AUTH-10: M2b final acceptance, merge, and M3 planning (owner + ChatGPT, 2026-12-09)
+
+ChatGPT independently reviewed the updated PR #6, including the phone-test helper and its documentation. **The owner accepts the AUTH-9 iPhone results (15/15, owner-reported).**
+
+**M2b merged:**
+- PR #6 merged at reviewed head `3bf1a2b` → merge **`eb9b233`**, after preflight;
+- the merge tree is identical to `3bf1a2b`;
+- V1.1 and its tests are unchanged;
+- the live V1.1 file still matches `bca168e`;
+- no built V1.2 app is published.
+
+**Accepted limitations and technical debt** (recorded, no new M2b correction round):
+
+| ID | Item | When |
+|---|---|---|
+| TD-1 | Clearer message for truncated or incomplete files | Before M7 |
+| TD-2 | Remove or disable the ineffective "Undo…" control on copied import history | Before M7 |
+| TD-3 | Monitor the unexplained intermittent `data.spec.ts` failure | Ongoing |
+| TD-4 | Keep the Safari download truncation evidence (HANDOFF, AUTH-9) | Kept |
+| TD-5 | Keep the realistic backup limits (100 MB backup, 50 MB V1 file, 5 MB small files) | Kept |
+| TD-6 | Streaming backup stays conditional technical debt (D31) | Unchanged |
+| TD-7 | Android physical acceptance not performed | Open |
+| TD-8 | Phone memory use not measured | Open |
+| TD-9 | Physical-phone timings are approximate (owner estimates) | Noted |
+| TD-10 | Offline PWA behaviour not implemented or accepted | M7 |
+
+**Phone-test helper: required before its next use** (not merge blockers):
+
+| ID | Item |
+|---|---|
+| PH-1 | Certificate-generation failure paths must remove temporary signing keys |
+| PH-2 | Outside-repository folder validation must resist symbolic links and junctions |
+| PH-3 | Correct the outdated doc statement that Safari hasn't been tested (done in the M3 planning PR) |
+| PH-4 | Describe key removal as ordinary file deletion, not guaranteed cryptographic destruction (docs corrected in the M3 planning PR; the helper's printed message still to be changed) |
+
+**M3 planning authorized:** planning documents and read-only environment checks only (`M3_PROPOSAL.md`). Not authorized:
+- M3 application code;
+- installing software or changing system settings;
+- production Supabase;
+- creating external resources;
+- importing real data;
+- Garmin;
+- deployment;
+- paid services.
+
 ## Open clarifications
 
 | ID | Question | Status |
