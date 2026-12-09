@@ -32,6 +32,8 @@ function get(port: number, path: string, opts: { ca?: Buffer; method?: string; h
     const req = fn({ host: IP, port, path, method: opts.method ?? 'GET', ca: opts.ca, agent: false }, (res) => {
       let body = '';
       res.on('data', (d: Buffer) => (body += d.toString()));
+      res.on('error', ko); // a connection cut mid-response must fail the test, not hang it
+      res.on('aborted', () => ko(new Error(`response to ${path} was cut off`)));
       res.on('end', () => ok({ status: res.statusCode ?? 0, headers: res.headers, body }));
     });
     req.on('error', ko);
