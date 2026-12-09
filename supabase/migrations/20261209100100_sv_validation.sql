@@ -49,7 +49,7 @@ begin
 end $$;
 
 create function private.canonical_json(j jsonb) returns text
-language plpgsql immutable strict parallel safe set search_path = '' as $$
+language plpgsql stable strict parallel safe set search_path = '' as $$
 declare t text := pg_catalog.jsonb_typeof(j); r text; astral boolean;
 begin
   if t = 'object' then
@@ -133,7 +133,7 @@ $$;
 
 -- Returns the first issue, or null when the content satisfies every cross-field rule.
 create function private.program_issue(c jsonb) returns text
-language plpgsql immutable parallel safe set search_path = '' as $$
+language plpgsql stable parallel safe set search_path = '' as $$
 declare
   allowed constant jsonb := '{"primary":["rir","pending"],"secondary":["rir","pending"],"accessory":["rir","pending"],"power":["quality","pending"],"skill":["quality","pending"],"core":["controlled","pending"],"carry":["posture_grip","pending"],"mobility":["range","pending"]}';
   equipment text[]; profiles text[]; exercises text[]; phases text[]; sessions text[]; models text[]; pathways text[]; routines text[];

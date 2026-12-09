@@ -150,7 +150,7 @@ Equality is **logical** (records and blobs), never physical IndexedDB bytes.
 
 ## M3a — database security and sync server (AUTH-11)
 
-All run in a disposable Supabase stack inside GitHub Actions, with synthetic data only.
+All run in a disposable Supabase stack inside GitHub Actions, with synthetic data only. **Status:** implemented in PR #8 and passing in CI (53 database tests; results in `M3_PROPOSAL.md` §11 and HANDOFF). The boxes stay unticked until independent review and owner acceptance.
 
 - [ ] Fresh migration succeeds; reset/replay succeeds; no schema drift; generated validation schemas match the client's zod schemas.
 - [ ] Privileges and RLS:

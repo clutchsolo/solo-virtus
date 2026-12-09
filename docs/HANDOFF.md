@@ -1,6 +1,6 @@
 # Handoff
 
-_Last updated: 2026-12-09 by Claude Code. **M1** `64011cd`. **M2a** merged `68f2ffb` (AUTH-6). **M2b merged `eb9b233`** (PR #6 at reviewed head `3bf1a2b`, AUTH-10), after review corrections F7–F12 (AUTH-8) and iPhone acceptance 15/15, owner-reported (AUTH-9). **M3 design approved with A25–A34 (AUTH-11)**; **M3a (server only) authorized**, M3b–M3d not yet. The V1.2 app is not deployed._
+_Last updated: 2026-12-09 by Claude Code. **M1** `64011cd`. **M2a** `68f2ffb`. **M2b** `eb9b233` (AUTH-10). **M3 planning merged** as `27e13cd` (PR #7, AUTH-11). **M3a implemented** on `feat/v1.2-m3a-server`; **PR #8 is open for ChatGPT's independent review, not merged.** M3b–M3d aren't authorized. No hosted Supabase project exists or is connected. The V1.2 app is not deployed._
 
 ## Current state
 
@@ -16,7 +16,7 @@ _Last updated: 2026-12-09 by Claude Code. **M1** `64011cd`. **M2a** merged `68f2
 | V1.1 phone acceptance | **All 11 tests passed, owner-reported** (D27) |
 | Production artwork | Four concepts approved, kept in the external private directory. **Not integrated** (D28). |
 | GitHub Pages side effect | Pages serves `main`'s whole tree, so `/solo-virtus/app/` returns the **unbuilt** `app/index.html` (blank page, no working app, no private data). Source was already public on GitHub. Decision O-9 in `M2_PROPOSAL.md`. |
-| **M3** | **Design approved (AUTH-11, A25–A34); M3a authorized.** `M3_PROPOSAL.md`. Environment: Windows 11 Home ARM64, hypervisor present, **no WSL, Docker or Supabase CLI**. |
+| **M3** | **Design approved (AUTH-11, A25–A34). M3a implemented: PR #8, CI green, awaiting review** (`M3_PROPOSAL.md` §11). Environment: Windows 11 Home ARM64, hypervisor present, **no WSL, Docker or Supabase CLI**. |
 | Supabase / Garmin | Not configured / no credentials |
 
 ## M1: what exists (`app/`)
@@ -109,6 +109,47 @@ The limits weren't lowered: the largest realistic profile uses 82% of the backup
 - **Parity:** an exact TS port of V1 `plan()` and recovery-v1 equals production `index.html` on **25,200** synthetic cases. Five deliberate mutations were detected.
 - **Settings → Data** (lazy chunk): program import, V1 import (preview, progress, resume, undo, quarantine count), backup export, restore (modes, review, typed confirmation, safety copy, undo, redo copy download), storage status.
 - **Private (outside repo):** `solo-virtus-training/v1.2/legacy-aliases.v1.json` (48 aliases, 47 V1 names), validated against the v1.2 program. Program v1.2 is unchanged and still validates.
+
+## M3a: server implementation (AUTH-11, PR #8)
+
+**What exists:**
+- `supabase/` with the disposable CI configuration and 4 migrations:
+  - core schema, triggers, RLS;
+  - validation;
+  - generated client schemas;
+  - protocol-1 RPCs.
+- `app/server-tests/`: 53 database tests.
+- A new CI job `database` that starts a throwaway Supabase stack (CLI 2.122.1) on the runner, then:
+  - resets and replays every migration;
+  - checks for schema drift;
+  - lints;
+  - runs the tests;
+  - discards everything.
+
+Details, contracts and measurements: `M3_PROPOSAL.md` §11.
+
+**CI history on PR #8** (every failure was fixed, then rerun):
+
+| Run | Head | Result | Cause and fix |
+|---|---|---|---|
+| 48375807862 | `7306b03` | DB job failed at start | `pg_catalog.extract(day from …)` isn't valid SQL → `date_part` |
+| 48376677724 | `9e5b975` | DB tests failed; V2 job failed | Sign-in returned 422: `[auth.email] enable_signup=false` disables the whole email provider in CLI 2.122.1 → kept true (global sign-ups stay off). The V2 job failure was the intermittent Linux hang in the phone-helper certificate test. |
+| 48377376989 | `de8a0a9` | DB: 4 of 6 files passed; V2 job failed | Feed tests timed out: a push locked the device row (`last_seen`), blocking later pushes of that device. The parity file loaded Dexie before fake-indexeddb. The phone helper didn't exit after serving the certificate. |
+| 48381616576 | `1c7cf0d` | DB: feed and parity still failing; V2 job passed | Acknowledgements still waited on the device-row lock, so the update was removed from pushes. Parity found that zod counts code points, so the UTF-16 length rule was removed. |
+| 48385919587 | `7e61619` | **All three jobs passed** | — |
+
+**Measured (Profile A, synthetic):**
+- 43.1 MB for three years of sync data, about 14.4 MB per year, roughly 9 % of the Free plan after three years;
+- idempotency records are 14.4 MB of that.
+
+**Lint:** 0 errors. Warnings are implicit text→jsonb casts in `return` statements, plus two IMMUTABLE labels corrected to STABLE after this run.
+
+**Open items for review:**
+1. The RPC owner (`postgres`) bypasses RLS on Supabase. The RPCs never rely on RLS and filter by owner explicitly, as A28 requires, and the tests check this.
+2. Cross-batch deadlocks are possible in theory. Postgres aborts one call, which the client retries idempotently. Not yet observed in tests.
+3. A long-running transaction anywhere in the database delays every device's pull. Measured as a delay, never a loss.
+4. Supabase's hosted security advisor wasn't available (there is no hosted project). The local equivalents used are the CLI linter and the privilege tests.
+5. The idempotency records' size is the measured cost of keeping them forever (A26). Any pruning needs a separate protocol and approval.
 
 ## M2b iPhone acceptance (AUTH-9, 2026-12-09)
 
@@ -312,8 +353,7 @@ Screenshots (synthetic clock, empty state): `docs/screenshots/m1/`, including th
 - **Accepted debt and phone-helper follow-ups:** TD-1…TD-10 and PH-1…PH-4 in `DECISIONS.md` (AUTH-10).
 
 ## Next steps
-1. Merge the M3 planning PR #7 after privacy checks and both CI jobs pass (AUTH-11).
-2. Implement **M3a only** on its own branch, with disposable Supabase in CI; open a PR for independent review. Don't merge it.
-3. M3b (with the owner creating the free development project) needs its own authorization.
-4. Before the phone-test helper is used again: PH-1, PH-2 and PH-4 (AUTH-10).
-5. Importing the owner's real V1 backup still needs separate explicit authorization (not done).
+1. ChatGPT independently reviews **PR #8 (M3a)**. Don't merge it without explicit owner authorization.
+2. M3b (authentication and binding; the owner creates the free development project) needs its own authorization.
+3. Before the phone-test helper is used again: PH-1, PH-2, PH-4 (AUTH-10).
+4. Importing the owner's real V1 backup still needs separate explicit authorization (not done).

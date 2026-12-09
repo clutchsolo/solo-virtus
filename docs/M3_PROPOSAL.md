@@ -1,6 +1,6 @@
 # M3 Proposal — Authentication, database security and synchronization
 
-_Status: **APPROVED with refinements A25–A34 (AUTH-11, 2026-12-09).** Owner decisions O3-1…O3-10 approved. **Only M3a** (server side, disposable CI databases) is authorized; M3b–M3d each need their own authorization. Where this document and older text in `ARCHITECTURE.md` §5–§6 or `DATABASE_SCHEMA.md` §5–§6 differ, **§10 (refinements) wins**, then the rest of this document._
+_Status: **APPROVED with refinements A25–A34 (AUTH-11, 2026-12-09).** Owner decisions O3-1…O3-10 approved. **Only M3a** (server side, disposable CI databases) is authorized; M3b–M3d each need their own authorization. **M3a is implemented in PR #8 (§11), awaiting independent review; not merged.** Where this document and older text in `ARCHITECTURE.md` §5–§6 or `DATABASE_SCHEMA.md` §5–§6 differ, **§10 (refinements) wins**, then the rest of this document._
 
 **IDs:** D5, D6, D12, D13, D14, D17, D29–D32, A3, A4, A7, A8, A15, A17, A19, A21–A24, O-1, O-5, AUTH-8 (F7, F9, F10). Builds on `ARCHITECTURE.md` §5–§6 and `DATABASE_SCHEMA.md` §2–§6, which already describe the proposed sync design. This document reconciles them with what M2 actually built, and turns them into stages with tests.
 
@@ -545,3 +545,137 @@ Locking is not encryption, and it doesn't protect against anyone with full acces
   - tables, indexes and tombstones;
   - idempotency records, audit history and sync bookkeeping;
   - repeated edits.
+
+## 11. M3a as implemented (PR #8, for review)
+
+### 11.1 Files
+| Path | What it is |
+|---|---|
+| `supabase/config.toml` | Configuration of the **disposable CI stack only** (generated from the CLI v2.122.1 template; unused services off; public sign-ups off) |
+| `supabase/migrations/20261209100000_sv_core.sql` | Schemas, private bookkeeping, the 15 entity tables, triggers, RLS, grants |
+| `supabase/migrations/20261209100100_sv_validation.sql` | Canonical JSON, SHA-256, UUID v5, dates/timestamps, trimmed names, program cross-reference rules, `validate_row` |
+| `supabase/migrations/20261209100200_sv_generated_schemas.sql` | **Generated** JSON Schemas from the client zod schemas (drift-tested in the unit suite) |
+| `supabase/migrations/20261209100300_sv_rpc.sql` | Protocol-1 RPCs and their private helpers |
+| `app/server-tests/*` | 53 database tests (privileges, apply, concurrency, feed, parity, storage), run only by the CI `database` job |
+| `.github/workflows/ci.yml` | New `database` job; every action pinned by SHA; `persist-credentials: false` |
+
+### 11.2 Schema
+- **15 entity tables** in `public`, the client's synced stores minus `photo_meta` (O3-4). Each has:
+  - primary key `(owner_id, id)`;
+  - `revision` and `txid xid8`, both set by a trigger;
+  - `server_updated_at`;
+  - `data jsonb` (the full client row);
+  - **generated** columns: `deleted`, keys, parent ids.
+- **Unique keys:** exactly the client's.
+  - `programs (owner_id, key)`;
+  - `exercises (owner_id, program_id, key)`;
+  - `program_versions (owner_id, program_id, content_sha256)`.
+- **Private tables:**
+  - `protocol`, `server_secret`, `allowed_accounts`, `devices`;
+  - `processed_ops` (kept indefinitely), `account_init`, `row_history`;
+  - `row_schemas`, `program_schemas`;
+  - `entity_tables` (update/remove rules, immutable fields, audit flag), `entity_parents`.
+- **Triggers, which run on every write path including the owner role's:**
+
+  | Trigger | Effect |
+  |---|---|
+  | stamp | Revision +1, `txid`, server time; identity never changes |
+  | no hard delete | Rows are only ever tombstoned |
+  | immutable fields | `program_versions` and `skill_stage_log` can't change at all; keys, parent links and prescription snapshots can't change |
+  | child | A live child locks its parent `FOR SHARE` and needs it to be live |
+  | parent | A parent can't be tombstoned while it has live children |
+  | history | Previous version of sessions, session exercises, sets and activities goes to `row_history` |
+
+### 11.3 Privilege and RLS matrix (CI-verified)
+| Object | `anon` | `authenticated` (any) | Allowed account | RPC owner (`postgres`) |
+|---|---|---|---|---|
+| Entity tables: select | no | own rows only (RLS enabled **and forced**) | own rows | all (bypasses RLS: **yes**, reported by the test) |
+| Entity tables: insert/update/delete/truncate | no | no | no (only through RPCs) | yes, but triggers always apply |
+| `private` schema | no usage | no usage | no usage | owner |
+| `sv_*` RPCs | no execute | execute, then `sv:not_authorized` unless allowed | yes | — |
+| `private.*` functions | no | no | no | owner |
+
+The RPCs are `SECURITY DEFINER` with `search_path = ''`, fully qualified names and explicit `auth.uid()` + `allowed_accounts` checks; every query filters by `owner_id`.
+
+### 11.4 RPC contracts (protocol 1)
+| RPC | Arguments | Returns / errors |
+|---|---|---|
+| `sv_register_device` | `p_protocol, p_device_id, p_label` | `{device_id, acked_cursor}`; upsert, scoped to the account |
+| `sv_account_status` | `p_protocol` | `{state: empty \| initializing \| initialized, initializing_device, started_at, protocol{min_supported, current, schema_versions}}` |
+| `sv_begin_initial_upload` | `p_protocol, p_device_id, p_take_over` | `claimed` (plus `taken_over`) \| `in_progress_elsewhere` \| `has_data` |
+| `sv_complete_initial_upload` | `p_protocol, p_device_id` | `initialized`, or `sv:not_initializing` |
+| `sv_apply_changes` | `p_protocol, p_device_id, p_ops` (1–500 envelopes, ≤ 2 MB) | `{results: [{op_id, table, row_id, local_revision, status: applied\|conflict\|rejected, reason, message, revision, replayed, noop, server_row}]}`. `sv:not_initialized` unless the account is initialized or this device is initializing it |
+| `sv_pull_changes` | `p_protocol, p_device_id, p_since \| p_page_token, p_limit ≤ 1000` | `{rows: [{table, id, txid, revision, deleted, data}], watermark, next_page_token \| ack_token}` |
+| `sv_ack_pull` | `p_protocol, p_device_id, p_ack_token` | `{acked_cursor}`; moves forward only |
+| `sv_list_manifest` | `p_protocol, p_table, p_after, p_limit ≤ 5000` | `{rows: [{id, revision, deleted}], next_after}` |
+
+- **Conflict reasons:** `stale`, `exists`, `deleted`, `not_found`, `not_deleted`, `duplicate_key`, `parent_missing`, `parent_deleted`, `has_live_children`.
+- **Rejection reasons:** `invalid`, `not_allowed`, `immutable`, `payload_hash_mismatch`, `op_id_reused`, `update_required`.
+- **Errors** (raised; nothing is applied): `sv:not_authenticated`, `sv:not_authorized`, `sv:update_required`, `sv:unknown_device`, `sv:invalid_request`, `sv:payload_too_large`, `sv:invalid_cursor`, `sv:invalid_token`, `sv:not_initialized`, `sv:not_initializing`.
+
+### 11.5 Watermark algorithm and why it is correct
+1. **First page:**
+   - `since` must be `0` or ≤ the device's acknowledged cursor;
+   - `W = pg_snapshot_xmin(pg_current_snapshot())`;
+   - rows with `since ≤ txid < W` are returned in `(txid, table, id)` order, `p_limit` per page.
+2. **Each later page** carries `{owner, device, since, W, last (txid, table, id)}` in a token signed with HMAC-SHA-256, using a secret that never leaves the database. The final page returns a signed acknowledgement token for `W`.
+3. **Acknowledgement:** `sv_ack_pull` sets the device cursor to `max(cursor, W)`.
+
+**Why no change is missed.** Every transaction with an id below `W` had finished when `W` was taken, so its rows are visible to every later page. The only rows that change after `W` is taken are written by transactions that either:
+- were still running at that moment (id ≥ `W`), or
+- had no xid yet, so they get an id ≥ the next xid, which is ≥ `W`.
+
+Their `txid` is therefore ≥ `W`, so they drop out of this session and are returned by the next one (from `since = W`). This holds for new rows, updates and tombstones alike. Applying a row is idempotent (by revision), so seeing it twice is harmless.
+
+**Tests that prove it, on separate connections:**
+- a lower xid commits after a higher one;
+- a transaction with no xid writes after `W` was taken;
+- a long transaction holds `W` back;
+- several rows from one transaction are split across pages;
+- rows and tombstones change between pages;
+- concurrent pushes happen during a pull;
+- an interrupted session is repeated;
+- forged, foreign and future tokens and cursors are refused;
+- 25 rounds of randomized interleaving converge exactly to the server state.
+
+### 11.6 Concurrency, dependency integrity and idempotency
+- **Dependency integrity:** a live child takes `FOR SHARE` on its parent; a parent tombstone holds its row lock. The two conflict, so overlapping transactions serialize, and the later one re-reads the committed state (READ COMMITTED) and refuses.
+- **Lock order:** parent before child within an op. A cross-batch deadlock is detected by Postgres and aborts one call, which the client retries idempotently.
+- **Tests:** six pairings on separate connections, with a check that the second transaction really waited, plus a final scan finding **no** live child under a deleted or missing parent.
+- **Idempotency:** each op first inserts `(owner, op_id, server-computed payload hash)` into `processed_ops`, then applies, then stores the result, all in the call's transaction.
+  - A concurrent duplicate waits on the key and returns the stored result.
+  - A rolled-back first attempt leaves the duplicate free to apply.
+  - Records are kept indefinitely (A26). A replay aged 400 days still returns the original result.
+
+### 11.7 Protocol compatibility
+- The protocol is checked before anything else: versions 0, 2 and null are refused, and the tests confirm nothing was written.
+- Record `schema_version`s outside `{1}` are refused.
+- **Updates merge only the allowed fields,** so fields written by a newer client survive (tested). A whole-row replace over a newer stored version is refused with `update_required`.
+
+### 11.8 Validation parity
+- **Every real client row is accepted:** 30 synthetic days produced by the real client import, across all 15 tables.
+- **37 adversarial rows** and **29 program-content mutations** get the same verdict from client and server. The program cases recompute their hash and ids, so the structural and cross-reference rules decide.
+- **Canonical JSON and SHA-256** are identical for Unicode keys (including astral vs BMP ordering), escapes and numbers (`1e-7`, `5e-324`, `1e21`, `0.30000000000000004`, `-0`). UUID v5 and calendar dates are identical too.
+- **Finding:** zod 4 measures string length in **Unicode code points**, exactly like JSON Schema `maxLength`, so no extra length rule is needed. A first version wrongly counted UTF-16 units; the parity test caught it.
+- **Documented boundary:** Postgres `jsonb` can't hold the NUL character or unpaired surrogates, so such a request fails as a whole. Valid app data never contains them.
+
+### 11.9 Storage measurement (Profile A, CI, synthetic)
+| Item | Measured |
+|---|---|
+| Uploaded rows | 21,314, plus 3,250 representative changes (1,500 meal renames, 1,000 set toggles, 500 set deletions, 250 restorations) |
+| Entity tables (heap + TOAST + indexes) | **26.6 MB** (sets 12.8, session exercises 5.4, meals 3.6, recovery metrics 1.9, check-ins 1.0, other < 1 each) |
+| `processed_ops` (24,564 records, kept indefinitely) | **14.4 MB** |
+| `row_history` (1,750 versions) | 1.9 MB |
+| Devices, initialization | 0.1 MB |
+| **Total for sync** | **43.1 MB** for three years, about **14.4 MB per year** |
+| Whole test database | 55.1 MB, including Supabase's own schemas |
+| Upload time on the CI runner | 43 s (500 ops per call) |
+
+Against the Free plan's 500 MB, that's about **9 %** after three years. Idempotency records are a third of the total, which is the measured cost of keeping them indefinitely (A26).
+
+### 11.10 Deviations from the plan, and why
+- **References are enforced by lock-based triggers, not foreign keys.** Tombstones may point at a parent the server never had, as on the client (F7).
+- **No unique key per date** for check-ins or bodyweights. The client doesn't enforce one, so the server must not either.
+- **`sv_apply_changes` doesn't touch the device row.** Its row lock made a device's pushes and acknowledgements wait for each other; the feed tests found this. `last_seen` is updated by register and acknowledge.
+- **The UTF-16 length rule was removed** (see 11.8).
+- **`canonical_json` and `program_issue` are declared STABLE**, as the database linter requires.

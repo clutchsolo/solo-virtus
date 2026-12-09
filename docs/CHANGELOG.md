@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### V1.2 M3a — database security and sync server (AUTH-11, PR #8, under review)
+- **Supabase migrations:**
+  - owner-scoped tables with generated key/parent columns;
+  - triggers for revision/txid, no hard deletes, immutability, lock-based dependency integrity and audit history;
+  - forced RLS with select-only API access;
+  - private bookkeeping.
+- **Validation:** structure from JSON Schemas generated from the client zod schemas (drift-tested), plus SQL for dates, trimmed names, program rules, canonical JSON, SHA-256 and UUID v5.
+- **Protocol-1 RPCs:** device registration, account status, initial-upload coordination, idempotent apply with immutable envelopes, the watermark pull with HMAC-signed tokens, acknowledgement, manifest.
+- **CI:** a new `database` job on a disposable Supabase stack runs 53 tests:
+  - privileges and isolation (two allowed accounts, one unauthorized account, anonymous);
+  - mutation semantics;
+  - overlapping-transaction concurrency;
+  - watermark convergence;
+  - client/server parity;
+  - Profile A storage: 43 MB for 3 years.
+- **CI hardening (A34):** all actions pinned by SHA; `persist-credentials: false`; `.gitignore` tracks only `supabase/migrations/*.sql` (dumps stay ignored).
+- **Phone-test helper:** the one-time certificate server now always exits on its own (it intermittently hung in Linux CI).
+
 ### M3 design approved with A25–A34; M3a authorized (AUTH-11)
 - `M3_PROPOSAL.md` §10 adds the binding refinements:
   - watermark state feed with server-signed boundaries;
