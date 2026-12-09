@@ -1,0 +1,117 @@
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { X509Certificate } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { request } from 'node:https';
+import { request as httpRequest } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+// Safety tests for scripts/phone-test.mjs (docs/M2B_PHONE_TEST.md). Loopback (127.0.0.1) only; nothing leaves this machine.
+
+const script = resolve(__dirname, '../../scripts/phone-test.mjs');
+const run = (...argv: string[]) => spawnSync(process.execPath, [script, ...argv], { encoding: 'utf8' });
+const IP = '127.0.0.1';
+
+function start(...argv: string[]): Promise<ChildProcess> {
+  const child = spawn(process.execPath, [script, ...argv]);
+  return new Promise((ok, ko) => {
+    let out = '';
+    child.stdout.on('data', (d: Buffer) => {
+      out += d.toString();
+      if (out.includes('Press Ctrl+C')) ok(child);
+    });
+    child.on('exit', (code) => ko(new Error(`exited ${code}: ${out}`)));
+  });
+}
+
+type Res = { status: number; headers: Record<string, unknown>; body: string };
+function get(port: number, path: string, opts: { ca?: Buffer; method?: string; http?: boolean } = {}): Promise<Res> {
+  return new Promise((ok, ko) => {
+    const fn = opts.http ? httpRequest : request;
+    const req = fn({ host: IP, port, path, method: opts.method ?? 'GET', ca: opts.ca, agent: false }, (res) => {
+      let body = '';
+      res.on('data', (d: Buffer) => (body += d.toString()));
+      res.on('end', () => ok({ status: res.statusCode ?? 0, headers: res.headers, body }));
+    });
+    req.on('error', ko);
+    req.end();
+  });
+}
+
+describe('phone test helper', () => {
+  let dir: string;
+  let ca: Buffer;
+  let server: ChildProcess | undefined;
+  const PORT = 18443;
+
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'sv-phone-helper-'));
+    const cert = run('cert', '--dir', dir, '--ip', IP);
+    expect(cert.status, cert.stderr).toBe(0);
+    ca = readFileSync(join(dir, 'tls', 'ca.crt'));
+    mkdirSync(join(dir, 'site', 'assets'), { recursive: true });
+    mkdirSync(join(dir, 'fixtures'));
+    writeFileSync(join(dir, 'site', 'index.html'), '<!doctype html><title>app</title>');
+    writeFileSync(join(dir, 'site', 'assets', 'a.js'), 'export {}');
+    writeFileSync(join(dir, 'fixtures', '1-test.json'), '{"synthetic":true}');
+    writeFileSync(join(dir, 'outside.txt'), 'MUST NOT BE SERVED');
+  }, 30_000);
+
+  afterAll(() => {
+    server?.kill();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('refuses a folder inside the repository and the all-networks address', () => {
+    const inside = run('prepare', '--dir', resolve(__dirname, 'tmp-phone'));
+    expect(inside.status).toBe(1);
+    expect(inside.stderr).toMatch(/outside the repository/);
+    expect(existsSync(resolve(__dirname, 'tmp-phone'))).toBe(false);
+    expect(run('serve', '--dir', dir, '--ip', '0.0.0.0', '--client', IP).stderr).toMatch(/every network/);
+  });
+
+  it('deletes the signing key and limits the certificates to one address', () => {
+    expect(existsSync(join(dir, 'tls', 'ca.key'))).toBe(false);
+    expect(existsSync(join(dir, 'tls', 'server.key'))).toBe(true);
+    const text = (f: string) => new X509Certificate(readFileSync(join(dir, 'tls', f)));
+    expect(text('server.crt').subjectAltName).toBe(`IP Address:${IP}`);
+    expect(text('server.crt').verify(text('ca.crt').publicKey)).toBe(true);
+    expect(text('ca.crt').ca).toBe(true);
+  });
+
+  it('serves only the app copy and the fixtures, over trusted HTTPS, to the allowed client', async () => {
+    server = await start('serve', '--dir', dir, '--ip', IP, '--client', IP, '--port', String(PORT), '--minutes', '1');
+    expect((await get(PORT, '/', { ca })).status).toBe(200);
+    expect((await get(PORT, '/assets/a.js', { ca })).status).toBe(200);
+    const fixture = await get(PORT, '/fixtures/1-test.json', { ca });
+    expect(fixture.status).toBe(200);
+    expect(fixture.headers['content-disposition']).toMatch(/attachment/);
+    expect(fixture.headers['cache-control']).toBe('no-store');
+    for (const p of ['/../outside.txt', '/%2e%2e/outside.txt', '/fixtures/..%2foutside.txt', '/fixtures/..%2fsite%2findex.html', '/..%5coutside.txt', '/assets/..%2f..%2foutside.txt', '/%00']) {
+      const res = await get(PORT, p, { ca });
+      expect(res.status, p).toBe(404);
+      expect(res.body).not.toContain('MUST NOT');
+    }
+    expect((await get(PORT, '/', { ca, method: 'POST' })).status).toBe(405);
+    await expect(get(PORT, '/')).rejects.toThrow(); // no trusted certificate → refused by the client
+    server.kill();
+  }, 30_000);
+
+  it('refuses any client other than the phone', async () => {
+    server = await start('serve', '--dir', dir, '--ip', IP, '--client', '127.0.0.2', '--port', String(PORT + 1), '--minutes', '1');
+    await expect(get(PORT + 1, '/', { ca })).rejects.toThrow();
+    server.kill();
+  }, 30_000);
+
+  it('delivers only the public certificate once, then stops', async () => {
+    server = await start('ca', '--dir', dir, '--ip', IP, '--client', IP, '--port', String(PORT + 2));
+    const exited = new Promise<number | null>((ok) => server!.on('exit', ok));
+    expect((await get(PORT + 2, '/tls/server.key', { http: true })).status).toBe(404);
+    const crt = await get(PORT + 2, '/ca.crt', { http: true });
+    expect(crt.status).toBe(200);
+    expect(crt.body).toBe(ca.toString());
+    expect(crt.body).not.toMatch(/PRIVATE KEY/);
+    expect(await exited).toBe(0);
+  }, 30_000);
+});
