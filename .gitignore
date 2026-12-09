@@ -4,6 +4,8 @@ solo-virtus-backup*.json
 solo-virtus-raw*.json
 *backup*.json
 *.sql
+# Exception: versioned schema migrations (M3a). Schema only, never data; reviewed like code.
+!supabase/migrations/*.sql
 *.dump
 
 # Secrets
