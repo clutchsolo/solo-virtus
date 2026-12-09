@@ -148,6 +148,18 @@ The limits weren't lowered: the largest realistic profile uses 82% of the backup
 
 **Not verified on the phone:** memory use, offline use, Android.
 
+**Repository checks (AUTH-9 commits `a6d4c11`, `4c7a738`, `2aa0cc0`):**
+
+| Check | Result |
+|---|---|
+| Unit (local) | 259 passed, 2 opt-in skipped (adds 5 helper safety tests) |
+| Lint, types, build, size | Clean; initial JS unchanged; Data chunk 96.1 KB gzip, same file hash as the build tested on the phone |
+| `npm audit` | 0 vulnerabilities |
+| V1 suite | 38/38; `index.html` and `tests/` unchanged vs `main` |
+| Privacy scan | 47 files, 0 matches; no certificates, keys or personal network names committed |
+| CI run 48364553393 on `4c7a738` | **Failed:** the V2 job's one-time certificate delivery test hung on Linux. The server exited the instant the response was handed over, and the test client ignored response errors. V1 job passed. |
+| CI run 48365184379 on `2aa0cc0` | **Both jobs passed** after the fix (graceful close, `Connection: close`, fail-fast test client). The fix wasn't reproduced on Linux locally; CI is the evidence. |
+
 ## M2b test results after AUTH-8 (local, 2026-12-08)
 
 **Environment:** Windows 11 ARM64 laptop (Snapdragon X, 15.6 GB RAM), Microsoft Edge 158.0.4370.61, Node 26.14.0. Synthetic data only. **Not a phone measurement.**
