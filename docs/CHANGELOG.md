@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+### M3 design approved with A25–A34; M3a authorized (AUTH-11)
+- `M3_PROPOSAL.md` §10 adds the binding refinements:
+  - watermark state feed with server-signed boundaries;
+  - indefinite idempotency records;
+  - immutable envelopes;
+  - two-authorized-account isolation;
+  - lock-based dependency integrity;
+  - durable pulled conflicts;
+  - authentication states;
+  - initialization coordination;
+  - protocol versioning;
+  - fail-closed scans.
+- Contradictions in ARCHITECTURE and DATABASE_SCHEMA resolved: no client-clock conflict wins; tombstones and idempotency records kept indefinitely in M3; owner-scoped primary keys; unique keys equal to the client's.
+- **`npm run privacy` now also scans tracked files for secret patterns** and fails closed. It runs before commit and push, and in CI.
+
+### M2b merged; M3 planning (AUTH-10)
+- **PR #6 merged** at reviewed head `3bf1a2b` → `eb9b233`. V1.1 is unchanged (the live file matches `bca168e`), and no V1.2 build is deployed.
+- **Accepted debt TD-1…TD-10** and phone-helper follow-ups PH-1…PH-4 recorded in DECISIONS.
+- **New `docs/M3_PROPOSAL.md`** (proposed, not authorized):
+  - stages M3a–M3d;
+  - read-only environment assessment;
+  - free-tier facts re-verified;
+  - schema, RLS, RPC, xid8 change-feed and sync design reconciled with M2;
+  - test plan and owner decisions O3-1…O3-10.
+- `M2B_PHONE_TEST.md`: Safari use recorded; key removal described as ordinary deletion.
+
 ### V1.2 M2b — iPhone physical acceptance (AUTH-9, PR #6)
 - **iPhone 15 / iOS 27.2.1 Safari: 15 of 15 M2b phone tests passed, owner-reported** (2026-12-09), with synthetic data only. The first download of the 42 MB fixture arrived truncated on the phone and was correctly refused; a fresh download passed.
 - **New:** `app/scripts/phone-test.mjs`, an isolated HTTPS test server (one IP, one client, GET only, auto-stop) plus a single-use, IP-limited certificate authority whose signing key is deleted at creation. Safety tests in `src/test/phoneTestHelper.test.ts`.

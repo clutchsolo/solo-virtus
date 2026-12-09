@@ -34,7 +34,7 @@ Release plan, from `docs/ROADMAP.md`:
 | External services, verification status | `docs/INTEGRATIONS.md` |
 | Requirement → release → tests | `docs/ACCEPTANCE_CRITERIA.md` |
 | Releases and milestones | `docs/ROADMAP.md` |
-| Current milestone proposal | `docs/M2_PROPOSAL.md` (M1: `docs/M1_PROPOSAL.md`, done) |
+| Current milestone proposal | `docs/M3_PROPOSAL.md` (proposed; M1 and M2 proposals done) |
 | M1 accessibility review (manual axe outcomes, limitations) | `docs/M1_ACCESSIBILITY_REVIEW.md` |
 | What changed | `docs/CHANGELOG.md` |
 | Current status for the next session | `docs/HANDOFF.md` |

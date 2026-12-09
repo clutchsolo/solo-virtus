@@ -237,6 +237,106 @@ ChatGPT reviewed the AUTH-8 corrections and approved physical-phone acceptance. 
 
 The owner ran administrator commands and iPhone settings personally. No public internet exposure, no private data, no paid service. The owner also approved committing the reusable helper (`app/scripts/phone-test.mjs`) and the sanitized instructions to PR #6. Merge and M3 still need explicit authorization.
 
+## AUTH-10: M2b final acceptance, merge, and M3 planning (owner + ChatGPT, 2026-12-09)
+
+ChatGPT independently reviewed the updated PR #6, including the phone-test helper and its documentation. **The owner accepts the AUTH-9 iPhone results (15/15, owner-reported).**
+
+**M2b merged:**
+- PR #6 merged at reviewed head `3bf1a2b` → merge **`eb9b233`**, after preflight;
+- the merge tree is identical to `3bf1a2b`;
+- V1.1 and its tests are unchanged;
+- the live V1.1 file still matches `bca168e`;
+- no built V1.2 app is published.
+
+**Accepted limitations and technical debt** (recorded, no new M2b correction round):
+
+| ID | Item | When |
+|---|---|---|
+| TD-1 | Clearer message for truncated or incomplete files | Before M7 |
+| TD-2 | Remove or disable the ineffective "Undo…" control on copied import history | Before M7 |
+| TD-3 | Monitor the unexplained intermittent `data.spec.ts` failure | Ongoing |
+| TD-4 | Keep the Safari download truncation evidence (HANDOFF, AUTH-9) | Kept |
+| TD-5 | Keep the realistic backup limits (100 MB backup, 50 MB V1 file, 5 MB small files) | Kept |
+| TD-6 | Streaming backup stays conditional technical debt (D31) | Unchanged |
+| TD-7 | Android physical acceptance not performed | Open |
+| TD-8 | Phone memory use not measured | Open |
+| TD-9 | Physical-phone timings are approximate (owner estimates) | Noted |
+| TD-10 | Offline PWA behaviour not implemented or accepted | M7 |
+
+**Phone-test helper: required before its next use** (not merge blockers):
+
+| ID | Item |
+|---|---|
+| PH-1 | Certificate-generation failure paths must remove temporary signing keys |
+| PH-2 | Outside-repository folder validation must resist symbolic links and junctions |
+| PH-3 | Correct the outdated doc statement that Safari hasn't been tested (done in the M3 planning PR) |
+| PH-4 | Describe key removal as ordinary file deletion, not guaranteed cryptographic destruction (docs corrected in the M3 planning PR; the helper's printed message still to be changed) |
+
+**M3 planning authorized:** planning documents and read-only environment checks only (`M3_PROPOSAL.md`). Not authorized:
+- M3 application code;
+- installing software or changing system settings;
+- production Supabase;
+- creating external resources;
+- importing real data;
+- Garmin;
+- deployment;
+- paid services.
+
+## AUTH-11: M3 architecture approval and M3a authorization (owner + ChatGPT, 2026-12-09)
+
+ChatGPT independently reviewed `M3_PROPOSAL.md` at PR #7 head `9b602f4`. The architecture and the four-stage sequence are accepted with the refinements below. M2b is accepted as complete at `eb9b233`.
+
+**Owner decisions approved:**
+- **O3-1:** disposable Supabase in GitHub Actions for database tests.
+- **O3-2:** a free development project at M3b, **created by the owner then, not now**.
+- **O3-3:** single-owner production, public sign-ups disabled, synthetic development accounts.
+- **O3-4:** photos device-only.
+- **O3-5:** local and global sign-out, clearly explained.
+- **O3-6:** server audit history for completed training records.
+- **O3-7:** tombstones kept indefinitely in M3.
+- **O3-8:** server validation mirrors the client schemas, proven by parity tests.
+- **O3-9:** no local Docker/WSL.
+- **O3-10:** production configuration needs separate authorization after M3d.
+
+**Amendments A25–A34** (full text: `M3_PROPOSAL.md` §10):
+
+| ID | Amendment |
+|---|---|
+| A25 | Lossless **watermark-based state** sync (not a literal event log); server-protected watermark and page boundaries; stable keys; convergence proven by tests; history kept separately where needed |
+| A26 | Idempotency records kept indefinitely in M3; atomic check-and-apply; replay tests including after the retention period |
+| A27 | Immutable in-flight mutation envelopes; acknowledgements remove only what they cover; deletes, undeletes and immutable-history ops never merged in ways that change meaning |
+| A28 | Isolation tests with two authorized accounts, an unauthorized authenticated account and anonymous access; privileged functions check ownership explicitly |
+| A29 | Transaction-safe dependency integrity (locking, constraints), tested with overlapping transactions |
+| A30 | Pulled rows are never skipped: applied or stored durably before the cursor advances; no echo mutations |
+| A31 | Distinct authentication and sign-out states; feature flags never unlock signed-out profiles; honest limits of global sign-out; no data erased on auth failure |
+| A32 | Durable initialization states with server-side coordination; no simultaneous independent initialization |
+| A33 | Versioned sync protocol; unsupported versions refused before mutation; old clients can't overwrite fields they don't understand |
+| A34 | Fail-closed privacy and secret scans before commit/push and in CI; SHA-pinned actions; minimal permissions; no production secrets |
+
+**Clarifications:**
+- No client-clock conflict wins.
+- Program structure is validated on the server, not just hashes.
+- Client and server must agree on canonical JSON, Unicode, UUIDs, dates and numbers.
+- M2b backup safeguards are kept.
+- Storage is measured with Profile A.
+
+**Process correction (A34):** the AUTH-10 privacy scan ran after the push. It found only false positives (documentation links and a prose keyword), but the workflow was wrong. Scans now run before commit and push and stop on findings.
+
+**Authorized:** finishing these planning documents; merging PR #7 after privacy checks and both CI jobs pass; **implementing M3a only** (disposable CI databases, synthetic data).
+
+**Not authorized:**
+- merging M3a;
+- M3b–M3d;
+- creating or connecting any Supabase project;
+- installing Docker or WSL;
+- system or network changes;
+- real data;
+- credentials;
+- Garmin;
+- photo sync;
+- deployment;
+- paid services.
+
 ## Open clarifications
 
 | ID | Question | Status |

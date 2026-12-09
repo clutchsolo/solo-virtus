@@ -36,6 +36,24 @@ if (existsSync(dist)) {
   console.log('dist/ not built: skipping the build-output scan');
 }
 
+// 4. Secret patterns (A34) in every tracked text file (run after `git add`, before commit/push, and in CI).
+//    Patterns are deliberately precise: a Supabase *project* URL is `<20-char ref>.supabase.co`, so links to the
+//    supabase.com documentation don't match. No exclusions: a hit always fails; the match itself is never printed.
+const SECRETS = [
+  ['JSON web token', /eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/],
+  ['Supabase secret key', /\bsb_secret_[A-Za-z0-9_-]{8,}/],
+  ['Supabase project URL', /\b[a-z0-9]{20}\.supabase\.co\b/],
+  ['private key block', /-----BEGIN [A-Z ]*PRIVATE KEY-----/],
+  ['GitHub token', /\b(ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{20,}/],
+  ['AWS access key', /\bAKIA[0-9A-Z]{16}\b/],
+  ['OpenAI-style key', /\bsk-[A-Za-z0-9]{32,}/],
+];
+for (const f of tracked) {
+  if (/\.(png|jpe?g|webp|gif|woff2?|ico|zip)$/.test(f) || !existsSync(join(repoRoot, f))) continue;
+  const text = readFileSync(join(repoRoot, f), 'utf8');
+  for (const [what, re] of SECRETS) if (re.test(text)) failures.push(`possible ${what} in ${f}`);
+}
+
 const deny = process.env.SV_PRIVATE_DENYLIST;
 if (deny) {
   const terms = readFileSync(deny, 'utf8').split(/\r?\n/).map((t) => t.trim()).filter((t) => t && !t.startsWith('#'));
@@ -51,4 +69,4 @@ if (failures.length) {
   console.error(failures.join('\n'));
   process.exit(1);
 }
-console.log(`Privacy check passed: ${tracked.length} tracked files, no private paths${existsSync(dist) ? ', no fixtures in dist/' : ''}.`);
+console.log(`Privacy check passed: ${tracked.length} tracked files, no private paths, no secret patterns${existsSync(dist) ? ', no fixtures in dist/' : ''}.`);
