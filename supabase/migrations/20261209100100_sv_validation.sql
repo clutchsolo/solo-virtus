@@ -135,10 +135,10 @@ $$;
 create function private.program_issue(c jsonb) returns text
 language plpgsql stable parallel safe set search_path = '' as $$
 declare
-  allowed constant jsonb := '{"primary":["rir","pending"],"secondary":["rir","pending"],"accessory":["rir","pending"],"power":["quality","pending"],"skill":["quality","pending"],"core":["controlled","pending"],"carry":["posture_grip","pending"],"mobility":["range","pending"]}';
+  allowed constant jsonb := '{"primary":["rir","pending"],"secondary":["rir","pending"],"accessory":["rir","pending"],"power":["quality","pending"],"skill":["quality","pending"],"core":["controlled","pending"],"carry":["posture_grip","pending"],"mobility":["range","pending"]}'::jsonb;
   equipment text[]; profiles text[]; exercises text[]; phases text[]; sessions text[]; models text[]; pathways text[]; routines text[];
   arr text; x jsonb; v jsonb; k text; prev jsonb; ex jsonb; tpl jsonb; ph jsonb; tgt jsonb; tp jsonb; base jsonb;
-  effort_for text[] := '{}'; slots text[] := '{}'; subs text[] := '{}'; p text; lo numeric; hi numeric;
+  effort_for text[] := '{}'::text[]; slots text[] := '{}'::text[]; subs text[] := '{}'::text[]; p text; lo numeric; hi numeric;
 begin
   foreach arr in array array['equipment','equipment_profiles','exercises','phases','session_templates','prescriptions',
                              'progression_models','skill_pathways','mobility_routines','conditioning'] loop

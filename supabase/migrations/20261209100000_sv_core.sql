@@ -27,15 +27,21 @@ alter default privileges for role postgres in schema public revoke all on functi
 -- Private bookkeeping
 -- ---------------------------------------------------------------------------------------------------------
 
--- Protocol compatibility (A33). One row.
+-- Protocol compatibility (A33, review F13). One row with the supported protocol range, and per protocol the record
+-- schema versions a client speaking it understands. A client may only write, replace or restore record schema
+-- versions in its own set: an older client can never overwrite (or downgrade) a record written in a newer schema.
 create table private.protocol (
   singleton boolean primary key default true check (singleton),
   min_supported int not null,
   current_version int not null,
-  supported_schema_versions int[] not null,
   check (min_supported <= current_version)
 );
-insert into private.protocol values (true, 1, 1, '{1}');
+insert into private.protocol values (true, 1, 1);
+create table private.protocol_versions (
+  protocol int primary key,
+  record_schema_versions int[] not null check (cardinality(record_schema_versions) > 0)
+);
+insert into private.protocol_versions values (1, '{1}');
 
 -- Server secret for signing pull tokens (A25). Generated in the database; never leaves it.
 create table private.server_secret (
@@ -73,13 +79,18 @@ create table private.processed_ops (
 );
 
 -- Account initialization coordination (A32).
+-- Account initialization coordination (A32, review F14). Every claim gets a new init_id (and generation), so a
+-- stale claim can never complete after a take-over; completion requires the claimant's declared snapshot to match
+-- the server's rows exactly (count + digest), so an account is never marked initialized with records missing.
 create table private.account_init (
   owner_id uuid primary key references auth.users (id) on delete cascade,
   state text not null check (state in ('empty', 'initializing', 'initialized')),
   device_id uuid,
+  init_id uuid,
+  generation int not null default 0,
   started_at timestamptz,
   completed_at timestamptz,
-  check ((state = 'initializing') = (device_id is not null))
+  check ((state = 'initializing') = (device_id is not null and init_id is not null))
 );
 
 -- Server-side audit history for actual training records (O3-6): the previous version on every change.
@@ -411,8 +422,21 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------------------------------------------
--- Privileges and RLS (A8, A28)
+-- Privileges and RLS (A8, A28, review F15)
 -- ---------------------------------------------------------------------------------------------------------
+-- Authorization is the same for direct reads and RPCs: an account must be in the allowlist. Policies need a
+-- helper the `authenticated` role may call; it lives in its own schema (never exposed through the Data API, which
+-- serves `public` only) and answers one question about the caller, so the allowlist itself stays private.
+create schema sv_auth;
+revoke all on schema sv_auth from public;
+create function sv_auth.is_allowed() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from private.allowed_accounts a where a.user_id = auth.uid())
+$$;
+revoke all on function sv_auth.is_allowed() from public, anon, service_role;
+grant usage on schema sv_auth to authenticated;
+grant execute on function sv_auth.is_allowed() to authenticated;
+
 -- API roles can only SELECT their own rows; every write goes through the RPCs. RLS is enabled AND forced.
 -- The security-definer RPCs are owned by a role that bypasses RLS, so they never rely on it: each one checks
 -- the caller and filters by owner_id explicitly.
@@ -424,7 +448,7 @@ begin
     execute format('grant select on public.%I to authenticated', t);
     execute format('alter table public.%I enable row level security', t);
     execute format('alter table public.%I force row level security', t);
-    execute format('create policy %I on public.%I for select to authenticated using (owner_id = (select auth.uid()))', t || ': owner reads own rows', t);
+    execute format('create policy %I on public.%I for select to authenticated using (owner_id = (select auth.uid()) and (select sv_auth.is_allowed()))', t || ': allowed owner reads own rows', t);
     -- The RPC/migration owner role (never an API role). If it lacks BYPASSRLS, forced RLS would otherwise block
     -- the RPCs' own writes; the RPCs check the caller and filter by owner_id explicitly instead (A28).
     execute format('create policy %I on public.%I for all to postgres using (true) with check (true)', t || ': rpc owner', t);

@@ -64,11 +64,9 @@ describe('pull sessions and cursors', () => {
     const model: Model = new Map();
     const s1 = await session(A, dev, '0', model, 5);
     expect(s1.seen.length).toBe(new Set(s1.seen.map((r) => r.id)).size);
-    const keys = s1.seen.map((r) => [BigInt(r.txid), r.table, r.id] as const);
-    for (let i = 1; i < keys.length; i++) {
-      const [a, b] = [keys[i - 1]!, keys[i]!];
-      expect(a[0] < b[0] || (a[0] === b[0] && (a[1] < b[1] || (a[1] === b[1] && a[2] < b[2])))).toBe(true);
-    }
+    // Transaction order between pages; within one transaction the order is dependency order (review.test.ts, F17).
+    const txids = s1.seen.map((r) => BigInt(r.txid));
+    for (let i = 1; i < txids.length; i++) expect(txids[i - 1]! <= txids[i]!).toBe(true);
     same(model, await serverState(A));
     expect(s1.cursor).toBe(s1.watermark);
     const s2 = await session(A, dev, s1.cursor, model, 5);

@@ -36,9 +36,16 @@ describe('catalog: RLS, grants and function security', () => {
     for (const r of rows) expect(r, r.relname).toMatchObject({ relrowsecurity: true, relforcerowsecurity: true, anon_select: false, auth_select: true, auth_write: false, anon_write: false });
   });
 
-  it('the private schema is unreachable for API roles', async () => {
-    const { rows } = await admin().query(`select has_schema_privilege('anon', 'private', 'usage') a, has_schema_privilege('authenticated', 'private', 'usage') b`);
-    expect(rows[0]).toEqual({ a: false, b: false });
+  it('the private schema is unreachable for API roles; the policy helper schema exposes only is_allowed() to signed-in users', async () => {
+    const { rows } = await admin().query(`select has_schema_privilege('anon', 'private', 'usage') a, has_schema_privilege('authenticated', 'private', 'usage') b,
+      has_schema_privilege('anon', 'sv_auth', 'usage') c, has_schema_privilege('authenticated', 'sv_auth', 'usage') d,
+      (select array_agg(p.proname::text) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'sv_auth') fns,
+      (select bool_and(p.prosecdef) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'sv_auth') secdef`);
+    expect(rows[0]).toEqual({ a: false, b: false, c: false, d: true, fns: ['is_allowed'], secdef: true });
+    // Every read policy requires the allowlist as well as ownership (F15).
+    const { rows: pol } = await admin().query(`select tablename, qual from pg_policies where schemaname = 'public' and roles = '{authenticated}'`);
+    expect(pol.length).toBe(SYNCED_TABLES.length);
+    for (const p of pol) expect(p.qual, p.tablename).toMatch(/auth\.uid\(\).*sv_auth\.is_allowed\(\)/s);
   });
 
   it('only the sv_* RPCs are executable, only by authenticated, all SECURITY DEFINER with an empty search_path', async () => {

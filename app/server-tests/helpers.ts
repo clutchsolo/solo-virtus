@@ -115,12 +115,16 @@ export async function asUser<T = Record<string, unknown>>(who: Account, fn: stri
 export type Op = 'insert' | 'update' | 'delete' | 'undelete' | 'replace';
 export type Envelope = { op_id: string; table: EntityTableName; row_id: string; op: Op; base_revision: number | null; payload: Record<string, unknown>; payload_hash: string; local_revision: number };
 
-/** An immutable mutation envelope (A27); the hash is the client's canonical-JSON SHA-256. */
+/** An immutable mutation envelope (A27, F16): the fingerprint covers every semantic field, including the local
+ *  revision boundary its acknowledgement will clear (= payload.revision). */
 export async function envelope(table: EntityTableName, op: Op, payload: Record<string, unknown>, base: number | null, opId = newId()): Promise<Envelope> {
   const row_id = payload.id as string;
-  const payload_hash = await sha256Hex(canonicalJson({ table, row_id, op, base_revision: base, payload }));
-  return { op_id: opId, table, row_id, op, base_revision: base, payload, payload_hash, local_revision: (payload.revision as number) ?? 1 };
+  const local_revision = payload.revision as number;
+  const payload_hash = await envelopeHash({ table, row_id, op, base_revision: base, payload, local_revision });
+  return { op_id: opId, table, row_id, op, base_revision: base, payload, payload_hash, local_revision };
 }
+export const envelopeHash = (e: { table: string; row_id: string; op: string; base_revision: number | null; payload: unknown; local_revision: number }) =>
+  sha256Hex(canonicalJson({ table: e.table, row_id: e.row_id, op: e.op, base_revision: e.base_revision, payload: e.payload, local_revision: e.local_revision }));
 
 export type Result = { op_id: string; status: 'applied' | 'conflict' | 'rejected'; reason?: string; message?: string; revision?: number; replayed?: boolean; noop?: boolean; server_row?: { revision: number; deleted: boolean; data: Record<string, unknown> } | null };
 export type ApplyResponse = { results: Result[] };
@@ -129,9 +133,18 @@ export type ApplyResponse = { results: Result[] };
 export async function readyDevice(who: Account, label = 'test device'): Promise<string> {
   const device = newId();
   await asUser(who, 'sv_register_device', PROTOCOL, device, label);
-  const begin = await asUser<{ status: string }>(who, 'sv_begin_initial_upload', PROTOCOL, device, false);
-  if (begin.status === 'claimed') await asUser(who, 'sv_complete_initial_upload', PROTOCOL, device);
+  const begin = await asUser<{ status: string; init_id?: string }>(who, 'sv_begin_initial_upload', PROTOCOL, device, false);
+  if (begin.status === 'claimed') {
+    const empty = await snapshotDigest([]);
+    await asUser(who, 'sv_complete_initial_upload', PROTOCOL, device, begin.init_id, empty.count, empty.digest);
+  }
   return device;
+}
+
+/** The client's declared snapshot for completing an initial upload (F14): count + SHA-256 of sorted "table/id" lines. */
+export async function snapshotDigest(rows: { table: string; id: string }[]): Promise<{ count: number; digest: string }> {
+  const lines = rows.map((r) => `${r.table}/${r.id}`).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  return { count: lines.length, digest: await sha256Hex(lines.join('\n')) };
 }
 
 export async function apply(who: Account, device: string, ops: Envelope[]): Promise<Result[]> {

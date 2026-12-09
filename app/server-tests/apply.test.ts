@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { newId } from '../src/data/ids';
-import { PROTOCOL, admin, apply, asUser, closeAll, envelope, errorOf, makeAccount, readyDevice, type Account } from './helpers';
+import { PROTOCOL, admin, apply, asUser, closeAll, envelope, errorOf, makeAccount, readyDevice, snapshotDigest, type Account } from './helpers';
 import { T0, first, make } from './rows';
 
 // Mutation semantics: compare-and-set revisions, tombstones, explicit undelete, immutability, table update rules,
@@ -31,13 +31,10 @@ describe('compare-and-set and conflicts', () => {
     await apply(A, dev, [await envelope('meal_logs', 'insert', m, null)]);
     const [bad] = await apply(A, dev, [await envelope('meal_logs', 'update', later(m, { local_date: '2030-02-01' }), 1)]);
     expect(bad).toMatchObject({ status: 'rejected', reason: 'not_allowed' });
-    // Simulate a field written by a newer client version, then an update from this (older) client.
-    await admin().query(`update public.meal_logs set data = data || '{"future_field": 42}' where owner_id = $1 and id = $2`, [A.id, m.id]);
-    const [ok] = await apply(A, dev, [await envelope('meal_logs', 'update', later(m, { name: 'Toast and jam' }), 2)]);
+    // (Forward compatibility with a synthetic newer schema is covered in review.test.ts, F13.)
+    const [ok] = await apply(A, dev, [await envelope('meal_logs', 'update', later(m, { name: 'Toast and jam' }), 1)]);
     expect(ok).toMatchObject({ status: 'applied' });
-    const { rows } = await admin().query(`select data from public.meal_logs where owner_id = $1 and id = $2`, [A.id, m.id]);
-    expect(rows[0].data).toMatchObject({ name: 'Toast and jam', future_field: 42 });
-    // A whole-row replace from a client that doesn't know newer schema versions is refused.
+    // A whole-row replace of a record stored in a schema version this client doesn't speak is refused.
     await admin().query(`update public.meal_logs set data = jsonb_set(data, '{schema_version}', '2') where owner_id = $1 and id = $2`, [A.id, m.id]);
     const cur = (await admin().query(`select revision from public.meal_logs where owner_id = $1 and id = $2`, [A.id, m.id])).rows[0].revision;
     const [rep] = await apply(A, dev, [await envelope('meal_logs', 'replace', later(m, { name: 'overwrite' }), Number(cur))]);
@@ -119,9 +116,12 @@ describe('initialization coordination (A32) and request limits', () => {
     expect(await asUser(B, 'sv_begin_initial_upload', PROTOCOL, d1, false)).toMatchObject({ status: 'claimed' });
     expect(await asUser(B, 'sv_begin_initial_upload', PROTOCOL, d2, false)).toMatchObject({ status: 'in_progress_elsewhere', device_id: d1 });
     expect(await errorOf(asUser(B, 'sv_apply_changes', PROTOCOL, d2, [await envelope('meal_logs', 'insert', make.meal(), null)]))).toMatch(/sv:not_initialized/);
-    expect((await apply(B, d1, [await envelope('meal_logs', 'insert', make.meal(), null)]))[0]!.status).toBe('applied');
-    expect(await errorOf(asUser(B, 'sv_complete_initial_upload', PROTOCOL, d2))).toMatch(/sv:not_initializing/);
-    expect(await asUser(B, 'sv_complete_initial_upload', PROTOCOL, d1)).toMatchObject({ status: 'initialized' });
+    const meal = make.meal();
+    expect((await apply(B, d1, [await envelope('meal_logs', 'insert', meal, null)]))[0]!.status).toBe('applied');
+    const { init_id } = await asUser<{ init_id: string }>(B, 'sv_account_status', PROTOCOL);
+    const snap = await snapshotDigest([{ table: 'meal_logs', id: meal.id }]);
+    expect(await errorOf(asUser(B, 'sv_complete_initial_upload', PROTOCOL, d2, init_id, snap.count, snap.digest))).toMatch(/sv:stale_initialization/);
+    expect(await asUser(B, 'sv_complete_initial_upload', PROTOCOL, d1, init_id, snap.count, snap.digest)).toMatchObject({ status: 'initialized' });
     expect(await asUser(B, 'sv_begin_initial_upload', PROTOCOL, d2, false)).toMatchObject({ status: 'has_data' });
     expect(await asUser(B, 'sv_account_status', PROTOCOL)).toMatchObject({ state: 'initialized' });
   });

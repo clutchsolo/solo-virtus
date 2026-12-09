@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { afterAll, describe, expect, it } from 'vitest';
 import { newId } from '../src/data/ids';
-import { PROTOCOL, admin, apply, asUser, closeAll, envelope, makeAccount, type Envelope } from './helpers';
+import { PROTOCOL, admin, apply, asUser, closeAll, envelope, makeAccount, snapshotDigest, type Envelope } from './helpers';
 import { clientRows, inUploadOrder, type ClientRow } from './fixtures';
 
 // Storage measurement (AUTH-11 §4): the three-year, photo-free Profile A produced by the real client code, uploaded
@@ -18,7 +18,8 @@ describe('Profile A storage', () => {
     const A = await makeAccount('storage');
     const dev = newId();
     await asUser(A, 'sv_register_device', PROTOCOL, dev, 'storage benchmark');
-    expect(await asUser(A, 'sv_begin_initial_upload', PROTOCOL, dev, false)).toMatchObject({ status: 'claimed' });
+    const begin = await asUser<{ status: string; init_id: string }>(A, 'sv_begin_initial_upload', PROTOCOL, dev, false);
+    expect(begin.status).toBe('claimed');
 
     const t0 = Date.now();
     const rows = await clientRows({ days: 1095 });
@@ -35,7 +36,8 @@ describe('Profile A storage', () => {
       applied += res.length;
     }
     const upload_s = (Date.now() - t1) / 1000;
-    expect(await asUser(A, 'sv_complete_initial_upload', PROTOCOL, dev)).toMatchObject({ status: 'initialized' });
+    const snap = await snapshotDigest(ordered.map(({ table, row }) => ({ table, id: row.id })));
+    expect(await asUser(A, 'sv_complete_initial_upload', PROTOCOL, dev, begin.init_id, snap.count, snap.digest)).toMatchObject({ status: 'initialized' });
 
     // A year of representative changes: meal renames, set completions toggled, set deletions, and restores.
     const t2 = Date.now();
@@ -53,6 +55,23 @@ describe('Profile A storage', () => {
     for (const s of sets.slice(1000, 1250)) restores.push(await envelope('sets', 'undelete', { ...later(s, {}), revision: (s.revision as number) + 2 }, 2));
     expect((await apply(A, dev, restores)).filter((r) => r.status !== 'applied')).toEqual([]);
     const edits_s = (Date.now() - t2) / 1000;
+
+    // A second device downloads everything (F18): pages, response sizes and time.
+    const reader = newId();
+    await asUser(A, 'sv_register_device', PROTOCOL, reader, 'second device');
+    const t3 = Date.now();
+    type Page = { rows: unknown[]; next_page_token: string | null; page_bytes: number };
+    const pageSizes: number[] = [];
+    let pulled = 0;
+    let page = await asUser<Page>(A, 'sv_pull_changes', PROTOCOL, reader, '0', null, 1000);
+    for (;;) {
+      pageSizes.push(Buffer.byteLength(JSON.stringify(page)));
+      pulled += page.rows.length;
+      if (!page.next_page_token) break;
+      page = await asUser<Page>(A, 'sv_pull_changes', PROTOCOL, reader, null, page.next_page_token, 1000);
+    }
+    const download = { rows: pulled, pages: pageSizes.length, total_mb: pageSizes.reduce((x, y) => x + y, 0) / MB, largest_page_mb: Math.max(...pageSizes) / MB, seconds: (Date.now() - t3) / 1000 };
+    expect(pulled).toBe(applied);
 
     await admin().query('vacuum analyze');
     const sizeOf = async (rel: string) => {
@@ -82,6 +101,7 @@ describe('Profile A storage', () => {
       processed_ops_rows: ops[0].n,
       row_history_rows: hist[0].n,
       timings_s: { client_rows: generation_s, upload: upload_s, changes: edits_s },
+      full_download: download,
       tables,
       entity_tables_total_mb: entityTotal / MB,
       bookkeeping_mb: book,
