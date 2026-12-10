@@ -184,3 +184,21 @@ All run in a disposable Supabase stack inside GitHub Actions, with synthetic dat
 
   M3c client acceptance requirements are in `M3_PROPOSAL.md` §12.2.
 - [ ] Follow-up corrections (AUTH-12): claim-bound uploads and content-verified completion (F14a); final merged-record validation and size check (F13a/F18a); metadata-first pull pages (F18b). Permanent tests: `server-tests/followup.test.ts`.
+
+## M3b — authentication, authorization and account binding (AUTH-14)
+
+Planned in `M3B_PLAN.md` §5. Synthetic accounts only; no upload. **Status:** authorized, not implemented.
+
+- [ ] Automated B1–B24, including:
+  - durable local lock: offline and failed SDK sign-out, stale session restoration, tabs, subsequent sign-in (A35);
+  - authorization persistence and recheck classification (A36);
+  - recovery isolation and failure links, URL cleaning, no secrets logged (A37).
+- [ ] Database S1 (A39: user deletion with cascades and tombstone protection) and S2 (A38: schema fingerprint).
+- [ ] Development project D1–D5:
+  - transaction probe, ordered migrations, checksums and parity (A38);
+  - Security Advisor findings reviewed individually;
+  - revocation;
+  - synthetic account deletion (A39);
+  - hosted recovery cases.
+- [ ] iPhone Safari P1–P5, after PH-1/PH-2.
+- [ ] CSP (build strict; dev only what Vite needs), no privileged credentials in `dist/`, regression, privacy and secret scans, dependency audit, CI, production V1.1 check.

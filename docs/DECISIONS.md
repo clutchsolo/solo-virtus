@@ -390,6 +390,66 @@ Tombstones and processed-operation identities stay permanent. No pruning, stream
 - installs;
 - deployment.
 
+## AUTH-14: M3b review, owner decisions OB-1…OB-7 and authorization (owner + ChatGPT, 2026-12-10)
+
+ChatGPT reviewed `M3B_PLAN.md` from PR #9. The M3b architecture, development environment, authentication approach, account-binding design and scope are accepted.
+
+**Owner decisions:**
+
+| ID | Decision |
+|---|---|
+| OB-1 | M3b and the separate `solo-virtus-dev` project: **approved**, subject to A35–A39 |
+| OB-2 | Region **East US (North Virginia)** |
+| OB-3 | Migrations through the **SQL Editor**; no software installed |
+| OB-4 | Owner's email address for password-recovery tests |
+| OB-5 | `@supabase/supabase-js` 2.119.2, pinned and lazy-loaded, after version, licence and security verification |
+| OB-6 | PH-1 and PH-2 completed before any physical-device test |
+| OB-7 | The owner enters the URL and publishable key into the git-ignored local env file; no credentials in chat |
+
+**Amendments A35–A39** (full text: `M3B_PLAN.md` §1.3, §1.8, §2.6–§2.8):
+
+| ID | Amendment |
+|---|---|
+| A35 | **Durable local sign-out:** an app-owned lock, written before and independent of the SDK sign-out. Records preserved. A stale session, token refresh, restart or flag change never unlocks; only a deliberate, authorized sign-in as the bound user does. Coordinated across tabs. Local lock reported separately from server revocation. |
+| A36 | **Authorization ≠ authentication:** authorization persisted per bound profile and rechecked on online startup, sign-in and reconnection. Unauthorized accounts never bind or unlock. A definitive rejection or revocation locks; temporary network failures don't. Offline-revocation and browser-lock limits documented. |
+| A37 | **Password recovery isolation:** a recovery session never grants normal access. The new password is set, then a normal sign-in and authorization check follow. Expired, reused, verifier-missing and wrong-browser links are handled safely. Parameters are stripped from the URL and never logged. Verified on iPhone Safari. |
+| A38 | **Hosted migration integrity:** SQL Editor kept. A transaction probe first, then each file wrapped in one transaction, in a fixed order with checksums, pre-checks and success checks. Stop on failure, no blind reruns. An applied-migration log is kept, hosted/CI schema-fingerprint parity proven, and a CLI history-reconciliation path documented. |
+| A39 | **Synthetic account clean-up:** verified that `b_no_delete` blocks cascaded deletes of synced records. Accounts without synced records delete cleanly. Deletion protection is not weakened; the development reset is to recreate the project. |
+
+**Finding while documenting A39:** the AUTH-13 plan said deleting a user cascade-deletes their rows. That's true only for accounts without synced records: the tombstone-only trigger refuses the cascade, and the whole deletion fails. §1.8 is corrected.
+
+**Also required:**
+- a CSP permitting only the needed development connections (including Vite's);
+- the env file confirmed ignored before creation (verified 2026-12-10);
+- no privileged credentials in frontend code;
+- no credentials requested through chat;
+- each hosted Security Advisor finding reviewed individually;
+- PH-1/PH-2 mandatory;
+- all regression and privacy requirements kept.
+
+**Sequence:**
+1. Update PR #9.
+2. Preflight.
+3. Merge (docs only).
+4. Verify V1.1.
+5. Guided project setup.
+6. Hosted verification.
+7. M3b on a feature branch.
+8. Automated, hosted and physical tests.
+9. M3b PR for review.
+
+**Not authorized:**
+- anything beyond M3b;
+- production Supabase;
+- real data or V1 imports;
+- automatic upload;
+- M3c/M3d;
+- Garmin;
+- cloud photos;
+- paid services;
+- software installation;
+- V1.2 deployment.
+
 ## Open clarifications
 
 | ID | Question | Status |
