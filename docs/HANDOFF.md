@@ -1,6 +1,6 @@
 # Handoff
 
-_Last updated: 2026-12-09 by Claude Code. **M1** `64011cd`. **M2a** `68f2ffb`. **M2b** `eb9b233` (AUTH-10). **M3 planning merged** as `27e13cd` (PR #7, AUTH-11). **M3a implemented** on `feat/v1.2-m3a-server`, with **review corrections F13–F18** and **follow-ups F14a, F13a/F18a, F18b (AUTH-12)**; **PR #8 is open for re-review, not merged.** M3b–M3d aren't authorized. No hosted Supabase project exists or is connected. The V1.2 app is not deployed._
+_Last updated: 2026-12-10 by Claude Code. **M1** `64011cd`. **M2a** `68f2ffb`. **M2b** `eb9b233`. **M3 planning** `27e13cd`. **M3a merged** as **`42745ec`** (PR #8 at reviewed head `0cf7c67`, AUTH-13). **M3b plan** reviewed and **authorized with A35–A39 (AUTH-14)**, PR #9 (branch `docs/m3b-plan`). **No hosted Supabase project exists yet**; the owner creates `solo-virtus-dev` after PR #9 merges. The V1.2 app is not deployed._
 
 ## Current state
 
@@ -16,7 +16,7 @@ _Last updated: 2026-12-09 by Claude Code. **M1** `64011cd`. **M2a** `68f2ffb`. *
 | V1.1 phone acceptance | **All 11 tests passed, owner-reported** (D27) |
 | Production artwork | Four concepts approved, kept in the external private directory. **Not integrated** (D28). |
 | GitHub Pages side effect | Pages serves `main`'s whole tree, so `/solo-virtus/app/` returns the **unbuilt** `app/index.html` (blank page, no working app, no private data). Source was already public on GitHub. Decision O-9 in `M2_PROPOSAL.md`. |
-| **M3** | **Design approved (AUTH-11, A25–A34). M3a implemented: PR #8, CI green, awaiting review** (`M3_PROPOSAL.md` §11). Environment: Windows 11 Home ARM64, hypervisor present, **no WSL, Docker or Supabase CLI**. |
+| **M3** | **M3a merged `42745ec` (AUTH-13).** Server contract, RLS and tests in `M3_PROPOSAL.md` §11–§13. **M3b authorized** (AUTH-14, A35–A39, `M3B_PLAN.md`); not started. Environment: Windows 11 Home ARM64, hypervisor present, **no WSL, Docker or Supabase CLI**. |
 | Supabase / Garmin | Not configured / no credentials |
 
 ## M1: what exists (`app/`)
@@ -150,6 +150,21 @@ Details, contracts and measurements: `M3_PROPOSAL.md` §11.
 3. A long-running transaction anywhere in the database delays every device's pull. Measured as a delay, never a loss.
 4. Supabase's hosted security advisor wasn't available (there is no hosted project). The local equivalents used are the CLI linter and the privilege tests.
 5. The idempotency records' size is the measured cost of keeping them forever (A26). Any pruning needs a separate protocol and approval.
+
+## M3a merge verification (AUTH-13, 2026-12-09)
+- **Preflight:**
+  - head `0cf7c67` (local = remote = reviewed);
+  - CI run 48398360440 passed all three jobs;
+  - changes only in `app/`, `docs/`, `supabase/`, `.github/workflows/ci.yml` and `.gitignore`;
+  - `index.html` and `tests/` unchanged;
+  - privacy and secret scans clean;
+  - no hosted project URL or key anywhere.
+- **Merged with `--match-head-commit`** → **`42745ec`**, parents `27e13cd` + `0cf7c67`. `git diff 0cf7c67 42745ec` is empty.
+- **After the Pages build (success):**
+  - the live `index.html` md5 `02a7ba4a…` equals `bca168e`;
+  - `/app/dist/` returns 404;
+  - `supabase/config.toml` is now publicly served by Pages (no secrets; also public on GitHub).
+- **Accepted limitations L-1…L-9:** `DECISIONS.md` AUTH-13.
 
 ## M3a follow-up corrections F14a, F13a/F18a, F18b (AUTH-12)
 
@@ -385,8 +400,18 @@ Screenshots (synthetic clock, empty state): `docs/screenshots/m1/`, including th
 - **One unexplained `data.spec.ts` failure** in one full run; it didn't recur in three later runs (TD-3, monitored).
 - **Accepted debt and phone-helper follow-ups:** TD-1…TD-10 and PH-1…PH-4 in `DECISIONS.md` (AUTH-10).
 
+## M3b authorization (AUTH-14, 2026-12-10)
+- **Review:** ChatGPT accepted the M3b plan. OB-1…OB-7 were decided, and refinements A35–A39 added to `M3B_PLAN.md` (§1.3, §1.8, §2.6–§2.8, §5).
+- **Checks made while documenting:**
+  - The four migrations contain no transaction control or transaction-incompatible statements, so each can run in one transaction.
+  - Supabase's docs don't state the SQL Editor's transaction behaviour. Hence the probe and the explicit `begin;`/`commit;` wrapper.
+  - Checksums of the committed migration files are recorded in §1.3.
+  - **A39:** `b_no_delete` blocks cascaded deletes of synced records. The earlier plan's "rows cascade-delete" was wrong for accounts with synced records; corrected.
+  - `app/.env.development.local` is git-ignored (`git check-ignore`). The dev server has no CSP today; §2.1 adds a dev-only one.
+
 ## Next steps
-1. ChatGPT independently reviews **PR #8 (M3a)**. Don't merge it without explicit owner authorization.
-2. M3b (authentication and binding; the owner creates the free development project) needs its own authorization.
-3. Before the phone-test helper is used again: PH-1, PH-2, PH-4 (AUTH-10).
-4. Importing the owner's real V1 backup still needs separate explicit authorization (not done).
+1. PR #9 preflight (docs only, privacy scan, CI), merge, verify V1.1 unchanged.
+2. Guided setup of `solo-virtus-dev`, one step at a time (`M3B_PLAN.md` §1). Record results in `M3B_HOSTED_LOG.md`.
+3. Hosted verification: migrations, parity, RLS, allowlist, auth settings, Security Advisor.
+4. M3b implementation on a feature branch. PH-1/PH-2 before the iPhone run (P1–P5).
+5. Importing the owner's real V1 backup still needs separate explicit authorization (not done).

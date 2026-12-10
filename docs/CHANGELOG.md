@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+### M3b authorized with refinements A35–A39 (AUTH-14)
+- OB-1…OB-7 decided: East US, SQL Editor, the owner's email for recovery tests, supabase-js 2.119.2 after verification, PH-1/PH-2 first, local env file entered by the owner.
+- **`M3B_PLAN.md` updated:**
+  - durable local lock (A35);
+  - persisted and rechecked authorization (A36);
+  - isolated password recovery (A37);
+  - transactional hosted migrations with probe, checksums, checks, log, schema-fingerprint parity and CLI reconciliation (A38);
+  - synthetic account deletion and reset (A39);
+  - dev/build CSP;
+  - tests B16–B24, S1–S2, D4–D5.
+- **Correction:** deleting a user with synced records is refused by the tombstone-only trigger. The reset for that case is recreating the development project.
+
+### M3a merged; M3b plan (AUTH-13)
+- **PR #8 merged** at reviewed head `0cf7c67` → `42745ec`. V1.1 is unchanged, and nothing is deployed.
+- Accepted limitations L-1…L-9 recorded in DECISIONS.
+- **New `docs/M3B_PLAN.md`** (proposed):
+  - owner steps for a free `solo-virtus-dev` project (no secrets in chat);
+  - authentication with `@supabase/supabase-js` 2.119.2, lazy-loaded;
+  - explicit binding with locks that feature flags can't open;
+  - interface, M3c handoff, acceptance tests B1–B15/D1–D3/P1–P5, owner decisions OB-1…OB-7.
+
 ### V1.2 M3a — follow-up corrections (AUTH-12, PR #8)
 - **F14a:** initialization uploads are bound to the current claim (`p_init_id`); records carry a canonical content hash; completion verifies `table/id/content`; lost acknowledgements are answered only for the completing claim.
 - **F13a/F18a:** final merged records are size-checked and validated on update and delete.
