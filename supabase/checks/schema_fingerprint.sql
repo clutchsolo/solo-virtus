@@ -3,7 +3,8 @@
 -- (test-results/schema-fingerprint.json). Every section must match; any difference is reviewed item by item.
 -- Covers schemas public, private and sv_auth: relations and RLS flags, columns, constraints, indexes, triggers,
 -- functions (full definitions, owners, privileges), policies, default privileges, fixed configuration rows,
--- and extensions. It never reads account data, the allowlist, devices or the server secret.
+-- and extensions. Function definitions are compared with line endings normalized (CRLF -> LF): text pasted into
+-- the hosted SQL Editor may arrive with Windows line endings. It never reads account data, the allowlist, devices or the server secret.
 with
 roles(oid, name) as (select 0::oid, 'PUBLIC' union all select oid, rolname::text from pg_roles),
 sch as (select oid, nspname::text as nspname, nspowner, nspacl from pg_namespace where nspname in ('public', 'private', 'sv_auth')),
@@ -39,7 +40,7 @@ items(section, item) as (
   select 'functions', format('%s.%s(%s) owner=%s acl=%s def=%s', s.nspname, p.proname, pg_get_function_identity_arguments(p.oid), pg_get_userbyid(p.proowner),
     coalesce((select string_agg(format('%s>%s:%s%s', g.name, e.name, a.privilege_type, case when a.is_grantable then '*' else '' end), ',' order by e.name, a.privilege_type, g.name)
               from aclexplode(p.proacl) a join roles g on g.oid = a.grantor join roles e on e.oid = a.grantee), case when p.proacl is null then 'default' else 'none' end),
-    pg_get_functiondef(p.oid))
+    replace(pg_get_functiondef(p.oid), chr(13), ''))
   from pg_proc p join sch s on s.oid = p.pronamespace where p.prokind in ('f', 'p')
   union all
   select 'policies', format('%s %s cmd=%s permissive=%s roles=%s using=%s check=%s', r.name, po.polname, po.polcmd, po.polpermissive,

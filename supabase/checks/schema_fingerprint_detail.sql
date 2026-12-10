@@ -16,7 +16,7 @@ select 'functions', s.nspname || '.' || p.proname || '(' || pg_get_function_iden
   format('owner=%s acl=%s def_md5=%s', pg_get_userbyid(p.proowner),
     coalesce((select string_agg(format('%s>%s:%s%s', g.name, e.name, a.privilege_type, case when a.is_grantable then '*' else '' end), ',' order by e.name, a.privilege_type, g.name)
               from aclexplode(p.proacl) a join roles g on g.oid = a.grantor join roles e on e.oid = a.grantee), case when p.proacl is null then 'default' else 'none' end),
-    md5(pg_get_functiondef(p.oid)))
+    md5(replace(pg_get_functiondef(p.oid), chr(13), '')))
 from pg_proc p join sch s on s.oid = p.pronamespace where p.prokind in ('f', 'p')
 union all
 select 'default_privileges', format('%s in %s %s', pg_get_userbyid(d.defaclrole), coalesce(s.nspname, '(all)'), d.defaclobjtype),

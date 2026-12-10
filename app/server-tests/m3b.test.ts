@@ -90,6 +90,28 @@ describe('search-path hardening (Security Advisor lint 0011)', () => {
   });
 });
 
+describe('ASCII-only function definitions (A38: hosted copies via the SQL Editor must be byte-faithful)', () => {
+  it('is_trimmed agrees with JavaScript trim() for every code point up to U+3100 and U+FEFF', async () => {
+    const points = [...Array(0x3100).keys()].slice(1).concat([0xfeff, 0xfffe]);
+    const { rows } = await admin().query<{ c: number; lead: boolean; trail: boolean }>(
+      `select c, private.is_trimmed(chr(c) || 'a') as lead, private.is_trimmed('a' || chr(c)) as trail from unnest($1::int[]) c`,
+      [points],
+    );
+    const wrong = rows.filter((r) => {
+      const ch = String.fromCodePoint(r.c);
+      return r.lead !== ((ch + 'a').trim() === ch + 'a') || r.trail !== (('a' + ch).trim() === 'a' + ch);
+    });
+    expect(wrong.map((r) => `U+${r.c.toString(16).toUpperCase().padStart(4, '0')}`)).toEqual([]);
+  });
+
+  it('no function body in public, private or sv_auth contains a non-ASCII character', async () => {
+    const { rows } = await admin().query(`
+      select n.nspname || '.' || p.proname as fn from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname in ('public', 'private', 'sv_auth') and p.prosrc ~ $1 order by 1`, ['[^\u0001-\u007f]']);
+    expect(rows.map((r) => r.fn)).toEqual([]);
+  });
+});
+
 describe('S2: schema fingerprint (A38)', () => {
   it('is computed from the committed read-only query and saved for comparison with the hosted project', async () => {
     const sql = readFileSync(new URL('../../supabase/checks/schema_fingerprint.sql', import.meta.url), 'utf8');
