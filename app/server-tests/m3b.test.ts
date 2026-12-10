@@ -101,4 +101,11 @@ describe('S2: schema fingerprint (A38)', () => {
     mkdirSync('test-results', { recursive: true });
     writeFileSync('test-results/schema-fingerprint.json', JSON.stringify(rows.map((r) => ({ section: r.section, items: Number(r.items), hash: r.hash })), null, 2));
   });
+
+  it('the item-level detail of the ownership and privilege sections is saved too (to review any difference)', async () => {
+    const sql = readFileSync(new URL('../../supabase/checks/schema_fingerprint_detail.sql', import.meta.url), 'utf8');
+    const { rows } = await admin().query<{ section: string; key: string; detail: string }>(sql);
+    expect(rows.length).toBe(28 + 40 + 3);
+    writeFileSync('test-results/schema-fingerprint-detail.txt', rows.map((r) => `${r.section} | ${r.key} | ${r.detail}`).join(String.fromCharCode(10)) + String.fromCharCode(10));
+  });
 });

@@ -115,7 +115,9 @@ jobs:
       - name: Schema fingerprint (compare with the hosted development project, A38)
         if: always()
         working-directory: app
-        run: cat test-results/schema-fingerprint.json || echo "no fingerprint"
+        run: |
+          cat test-results/schema-fingerprint.json || echo "no fingerprint"
+          cat test-results/schema-fingerprint-detail.txt || echo "no detail"
       - name: Stop and discard the stack
         if: always()
         run: supabase stop --no-backup
