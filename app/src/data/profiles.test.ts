@@ -18,11 +18,15 @@ import {
 // The registry is an IndexedDB database; separate RegistryDb connections stand in for separate tabs.
 
 const fresh = (extra: Partial<RegistryOptions> = {}): RegistryOptions => ({ name: `sv2-registry-test-${newId()}`, legacy: null, ...extra });
-const entry = (createdAt: string, label = 'Other'): ProfileEntry => {
+/** A version-1 (M2) entry, as stored by M2 builds and the legacy localStorage list. */
+type V1Entry = { profileId: string; dbName: string; label: string; createdAt: string; boundUserId: null; bindingState: 'unbound' };
+const entry = (createdAt: string, label = 'Other'): V1Entry => {
   const profileId = newId();
   return { profileId, dbName: `sv2-p-${profileId}`, label, createdAt, boundUserId: null, bindingState: 'unbound' };
 };
 const valid = entry('2030-01-01T00:00:00.000Z');
+const UNBOUND = { boundEmail: null, boundAt: null, deviceId: null, lock: null, authorization: null } as const;
+const v2 = (e: V1Entry): ProfileEntry => ({ ...e, ...UNBOUND });
 const kv = (value: string | null) => ({ getItem: () => value });
 
 /** Write raw rows into a registry, bypassing validation (simulates corruption or another tool). */
@@ -96,8 +100,8 @@ describe('legacy localStorage registry (first M2a build)', () => {
   it('is copied once into the IndexedDB registry and left untouched', async () => {
     const raw = JSON.stringify([valid]);
     const opts = fresh({ legacy: kv(raw) });
-    expect(await ensureDefaultProfile(opts)).toEqual(valid);
-    expect(await listProfiles({ ...opts, legacy: null })).toEqual([valid]);
+    expect(await ensureDefaultProfile(opts)).toEqual(v2(valid));
+    expect(await listProfiles({ ...opts, legacy: null })).toEqual([v2(valid)]);
   });
 
   it('an unreadable legacy registry is reported, never reset or ignored', async () => {
