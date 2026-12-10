@@ -10,15 +10,22 @@
 //
 // Safety: the folder must be outside the repository; only <dir>/site (a copy of app/dist) and <dir>/fixtures are
 // served; the server listens on one IP address only, answers one client IP only, GET/HEAD only, and stops itself.
-// The certificate authority is limited to the one computer IP, lives 7 days, and its private key is deleted as soon
-// as the server certificate is signed, so it can never sign anything else.
+// The certificate authority is limited to the one computer IP, lives 7 days, and its private key file is deleted as
+// soon as the server certificate is signed, so this helper can never sign anything else with it. Deletion is an
+// ordinary file deletion, not guaranteed secure erasure (PH-4).
+//
+// PH-1: if certificate generation fails at any point (or is interrupted with Ctrl+C), the whole tls folder, including
+//       every temporary private key, is removed before the helper stops.
+// PH-2: the folder check resolves symbolic links and junctions (on the folder, its missing parts' nearest existing
+//       ancestor, and the site/fixtures/tls subfolders): nothing that really lives inside the repository, or that
+//       contains it, is accepted, and link subfolders are refused outright.
 import { execFileSync } from 'node:child_process';
 import { X509Certificate } from 'node:crypto';
-import { cpSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, createReadStream, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import { isIP } from 'node:net';
-import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const appDir = fileURLToPath(new URL('..', import.meta.url));
@@ -39,11 +46,46 @@ function fail(message) {
   process.exit(1);
 }
 
+// The real location of a path: symbolic links and junctions resolved. For a path that doesn't exist yet, the nearest
+// existing ancestor is resolved and the missing parts are appended.
+function realLocation(p) {
+  const missing = [];
+  let cur = resolve(p);
+  while (!existsSync(cur)) {
+    const parent = dirname(cur);
+    if (parent === cur) break;
+    missing.unshift(basename(cur));
+    cur = parent;
+  }
+  return join(realpathSync.native(cur), ...missing);
+}
+
+const caseless = process.platform === 'win32' || process.platform === 'darwin';
+function within(child, parent) {
+  const rel = relative(caseless ? parent.toLowerCase() : parent, caseless ? child.toLowerCase() : child);
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+}
+
+const isLink = (p) => {
+  try {
+    return lstatSync(p).isSymbolicLink(); // Node reports Windows junctions as symbolic links too
+  } catch {
+    return false;
+  }
+};
+
 function testDir() {
   if (!args.dir) fail('--dir is required.');
   const dir = resolve(args.dir);
-  const rel = relative(repoRoot, dir);
-  if (!(rel.startsWith('..') || isAbsolute(rel))) fail('the test folder must be outside the repository.');
+  const repo = realpathSync.native(repoRoot);
+  const real = realLocation(dir);
+  if (within(dir, repoRoot) || within(real, repo)) fail('the test folder must be outside the repository.');
+  if (within(repo, real)) fail('the test folder must be outside the repository (it may not contain it either).');
+  for (const name of ['site', 'fixtures', 'tls']) {
+    const sub = join(dir, name);
+    if (isLink(sub)) fail(`${sub} is a link or junction; use a plain folder.`);
+    if (existsSync(sub) && within(realLocation(sub), repo)) fail('the test folder must be outside the repository.');
+  }
   return dir;
 }
 
@@ -60,10 +102,10 @@ function openssl(argv, opts = {}) {
     try {
       return execFileSync(bin, argv, { stdio: ['ignore', 'pipe', 'pipe'], ...opts });
     } catch (e) {
-      if (e.code !== 'ENOENT') throw e;
+      if (e.code !== 'ENOENT') throw new Error(`OpenSSL ${argv[0]} failed`);
     }
   }
-  fail('OpenSSL was not found (it comes with Git for Windows).');
+  throw new Error('OpenSSL was not found (it comes with Git for Windows)');
 }
 
 function fingerprint(pemFile) {
@@ -105,14 +147,34 @@ function cert() {
     ].join('\n'),
   );
   const ec = ['-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes'];
-  openssl(['req', '-x509', ...ec, '-keyout', f('ca.key'), '-out', f('ca.crt'), '-days', '7', '-config', f('ca.cnf')]);
-  openssl(['req', '-new', ...ec, '-keyout', f('server.key'), '-out', f('server.csr'), '-subj', `/CN=${ip}`]);
-  openssl(['x509', '-req', '-in', f('server.csr'), '-CA', f('ca.crt'), '-CAkey', f('ca.key'), '-CAcreateserial',
-    '-out', f('server.crt'), '-days', '7', '-extfile', f('server.cnf'), '-extensions', 'ext']);
-  for (const leftover of ['ca.key', 'ca.srl', 'server.csr', 'ca.cnf', 'server.cnf']) rmSync(f(leftover), { force: true });
-  if (existsSync(f('ca.key'))) fail('could not delete the CA private key.');
+  // PH-1: any failure or interruption removes the whole tls folder, temporary private keys included.
+  const discard = () => rmSync(tls, { recursive: true, force: true, maxRetries: 3 });
+  const onInterrupt = () => {
+    discard();
+    console.error('\n  STOPPED: interrupted; the certificate folder and every temporary key file were removed.\n');
+    process.exit(1);
+  };
+  process.once('SIGINT', onInterrupt);
+  const failAfter = process.env.SV_PHONE_TEST_FAIL_AFTER; // test-only failure injection (phoneTestHelper.test.ts)
+  try {
+    openssl(['req', '-x509', ...ec, '-keyout', f('ca.key'), '-out', f('ca.crt'), '-days', '7', '-config', f('ca.cnf')]);
+    if (failAfter === 'ca') throw new Error('injected failure after the CA key was created');
+    openssl(['req', '-new', ...ec, '-keyout', f('server.key'), '-out', f('server.csr'), '-subj', `/CN=${ip}`]);
+    if (failAfter === 'server') throw new Error('injected failure after both keys were created');
+    openssl(['x509', '-req', '-in', f('server.csr'), '-CA', f('ca.crt'), '-CAkey', f('ca.key'), '-CAcreateserial',
+      '-out', f('server.crt'), '-days', '7', '-extfile', f('server.cnf'), '-extensions', 'ext']);
+    for (const leftover of ['ca.key', 'ca.srl', 'server.csr', 'ca.cnf', 'server.cnf']) rmSync(f(leftover), { force: true });
+    if (existsSync(f('ca.key'))) throw new Error('could not delete the CA private key file');
+  } catch (e) {
+    discard();
+    if (existsSync(tls)) fail(`certificate generation failed (${e.message}), and ${tls} could not be removed: delete it by hand.`);
+    fail(`certificate generation failed (${e.message}). The certificate folder and every temporary key file were removed.`);
+  } finally {
+    process.removeListener('SIGINT', onInterrupt);
+  }
   console.log(`Certificates written to ${tls} (valid 7 days, only for ${ip}).`);
-  console.log('The CA private key has been deleted: this CA cannot sign anything else.');
+  console.log('The CA private key file has been deleted (an ordinary file deletion, not guaranteed secure erasure),');
+  console.log('so this helper can no longer sign anything with this CA.');
   console.log(`\nCA fingerprint (SHA-256) to compare on the iPhone:\n  ${fingerprint(f('ca.crt'))}\n`);
 }
 
