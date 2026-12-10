@@ -8,6 +8,6 @@
 -- U+3100 plus U+FEFF. CREATE OR REPLACE keeps the owner and privileges.
 create or replace function private.is_trimmed(s text) returns boolean
 language sql immutable strict parallel safe set search_path = '' as $$
-  select s !~ '^[\t\n\v\f\r    -     　﻿]'
-     and s !~ '[\t\n\v\f\r    -     　﻿]$'
+  select s !~ '^[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]'
+     and s !~ '[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]$'
 $$;

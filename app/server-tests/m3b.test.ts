@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { afterAll, describe, expect, it } from 'vitest';
 import { PROTOCOL, admin, apply, asUser, closeAll, deleteAuthUser, envelope, makeAccount, readyDevice } from './helpers';
 import { make } from './rows';
@@ -102,6 +102,14 @@ describe('ASCII-only function definitions (A38: hosted copies via the SQL Editor
       return r.lead !== ((ch + 'a').trim() === ch + 'a') || r.trail !== (('a' + ch).trim() === 'a' + ch);
     });
     expect(wrong.map((r) => `U+${r.c.toString(16).toUpperCase().padStart(4, '0')}`)).toEqual([]);
+  });
+
+  it('every migration from M3b on is pure ASCII (pasted into the hosted SQL Editor)', () => {
+    const dir = new URL('../../supabase/migrations/', import.meta.url);
+    const files = readdirSync(dir).filter((f) => f.endsWith('.sql') && f >= '20261210');
+    expect(files.length).toBeGreaterThanOrEqual(2);
+    const nonAscii = files.filter((f) => [...readFileSync(new URL(f, dir))].some((b) => b > 0x7f));
+    expect(nonAscii).toEqual([]);
   });
 
   it('no function body in public, private or sv_auth contains a non-ASCII character', async () => {
