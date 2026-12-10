@@ -17,7 +17,7 @@ _Last updated: 2026-12-10 by Claude Code. **M1** `64011cd`. **M2a** `68f2ffb`. *
 | Production artwork | Four concepts approved, kept in the external private directory. **Not integrated** (D28). |
 | GitHub Pages side effect | Pages serves `main`'s whole tree, so `/solo-virtus/app/` returns the **unbuilt** `app/index.html` (blank page, no working app, no private data). Source was already public on GitHub. Decision O-9 in `M2_PROPOSAL.md`. |
 | **M3** | **M3a merged `42745ec` (AUTH-13).** Server contract, RLS and tests in `M3_PROPOSAL.md` §11–§13. **M3b authorized** (AUTH-14, A35–A39, `M3B_PLAN.md`); not started. Environment: Windows 11 Home ARM64, hypervisor present, **no WSL, Docker or Supabase CLI**. |
-| Supabase / Garmin | Not configured / no credentials |
+| Supabase / Garmin | **Development project `solo-virtus-dev` configured** (synthetic only, `M3B_HOSTED_LOG.md`); production project untouched / Garmin: none |
 
 ## M1: what exists (`app/`)
 
@@ -399,6 +399,18 @@ Screenshots (synthetic clock, empty state): `docs/screenshots/m1/`, including th
 - **Copied import ledgers:** after a restore into another profile, the copied V1-import ledgers show an "Undo…" button that would undo nothing, because the restored rows belong to the restore. This is harmless, but it can confuse; the phone procedure orders its tests around it.
 - **One unexplained `data.spec.ts` failure** in one full run; it didn't recur in three later runs (TD-3, monitored).
 - **Accepted debt and phone-helper follow-ups:** TD-1…TD-10 and PH-1…PH-4 in `DECISIONS.md` (AUTH-10).
+
+## PR #9 merge and development project setup (AUTH-14, 2026-12-10)
+- **PR #9 merged** at reviewed head `b5b8aea` → **`2fde3df`** (parents `42745ec` + `b5b8aea`). `git diff b5b8aea 2fde3df` is empty; docs only (7 files).
+  - CI run 48600082619 passed all three jobs.
+  - Privacy deny-list: 0 hits. Secret-pattern hits were only prose about the scan.
+  - **Merge path:** six API merge attempts (GraphQL and REST, pinned to the head) returned HTTP 500 from GitHub, and nothing changed. The owner then merged with the web button.
+- **After the Pages build of `2fde3df`:** the live `index.html` md5 `02a7ba4a…` equals `bca168e`, and `/app/dist/` returns 404. V1.1 is unchanged; V1.2 is not deployed.
+- **`solo-virtus-dev` created and configured by the owner**, step by step: us-east-1, probe, 4 migrations, permissions, Data API, auth, 5 accounts, allowlist, advisors, local env file. Record: `M3B_HOSTED_LOG.md`.
+- **Owner decisions on the advisor findings:**
+  - leaked-password protection is Pro-only: accepted for development;
+  - the search-path warnings are fixed by migration `20261210100000_sv_search_path.sql` in M3b.
+- **[OPEN] for production (after M3d):** the existing `solo-virtus` project is in us-west-2.
 
 ## M3b authorization (AUTH-14, 2026-12-10)
 - **Review:** ChatGPT accepted the M3b plan. OB-1…OB-7 were decided, and refinements A35–A39 added to `M3B_PLAN.md` (§1.3, §1.8, §2.6–§2.8, §5).
