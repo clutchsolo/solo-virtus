@@ -6,6 +6,8 @@ solo-virtus-raw*.json
 *.sql
 # Exception: versioned schema migrations (M3a). Schema only, never data; reviewed like code.
 !supabase/migrations/*.sql
+# Exception: read-only schema checks (M3b, A38). Never data.
+!supabase/checks/*.sql
 *.dump
 
 # Secrets
