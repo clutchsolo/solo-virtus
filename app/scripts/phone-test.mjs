@@ -102,7 +102,7 @@ function openssl(argv, opts = {}) {
     try {
       return execFileSync(bin, argv, { stdio: ['ignore', 'pipe', 'pipe'], ...opts });
     } catch (e) {
-      if (e.code !== 'ENOENT') throw new Error(`OpenSSL ${argv[0]} failed`);
+      if (e.code !== 'ENOENT') throw new Error(`OpenSSL ${argv[0]} failed`, { cause: e });
     }
   }
   throw new Error('OpenSSL was not found (it comes with Git for Windows)');
