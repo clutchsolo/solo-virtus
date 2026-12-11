@@ -56,8 +56,21 @@ export function readStoredSession(storage: KV | null = defaultStorage()): Stored
   return { userId: id.userId, sessionId: id.sessionId, email: typeof o.user?.email === 'string' ? o.user.email : null };
 }
 
-/** Remove this app's session from storage ourselves, whatever the SDK did (A35). The PKCE verifier of a pending
- *  recovery request is kept unless `includeVerifier`. */
-export function clearStoredSession(storage: Pick<Storage, 'removeItem'> | null = typeof localStorage === 'undefined' ? null : localStorage, includeVerifier = false) {
-  for (const k of AUTH_STORAGE_KEYS) if (includeVerifier || !k.endsWith('-code-verifier')) storage?.removeItem(k);
+/** The SDK's per-request PKCE slots (several reset requests may be pending; auth-js 2.119). */
+const VERIFIER_SLOT = new RegExp(`^${AUTH_STORAGE_KEY}-(flows|flow-[0-9a-f]{32})-code-verifier$`);
+
+export type ClearableStorage = Pick<Storage, 'removeItem'> & Partial<Pick<Storage, 'key' | 'length'>>;
+
+/** Remove this app's session from storage ourselves, whatever the SDK did (A35). The PKCE verifiers of pending
+ *  recovery requests (fixed key and per-request slots) are kept unless `includeVerifier`. */
+export function clearStoredSession(storage: ClearableStorage | null = typeof localStorage === 'undefined' ? null : localStorage, includeVerifier = false) {
+  if (!storage) return;
+  const keys: string[] = AUTH_STORAGE_KEYS.filter((k) => includeVerifier || !k.endsWith('-code-verifier'));
+  if (includeVerifier && storage.key && typeof storage.length === 'number') {
+    for (let i = 0; i < storage.length; i++) {
+      const k = storage.key(i);
+      if (k && VERIFIER_SLOT.test(k)) keys.push(k);
+    }
+  }
+  for (const k of keys) storage.removeItem(k);
 }

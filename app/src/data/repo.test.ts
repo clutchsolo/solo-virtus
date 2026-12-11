@@ -180,3 +180,24 @@ describe('repository invariants (F5)', () => {
     db.close();
   });
 });
+
+describe('write guard (M3b, A35: a locked profile refuses writes)', () => {
+  it('a guard that throws refuses the write before anything is written; an open guard lets it through', async () => {
+    const { db, profileId } = await freshProfileDb();
+    let lockedNow = false;
+    const repo = new Repository(db, profileId, {
+      guard: async () => {
+        if (lockedNow) throw new Error('This profile is locked.');
+      },
+    });
+    const row = await seed<ProgramRow>(repo, 'programs', program);
+    const before = await logicalDump(db);
+    lockedNow = true;
+    await expect(repo.update<ProgramRow>('programs', row.id, 1, { name: 'Changed while locked' }, 'edit')).rejects.toThrow('locked');
+    await expect(seed<ProgramRow>(repo, 'programs', { key: 'other', name: 'Other' })).rejects.toThrow('locked');
+    expect(await logicalDump(db)).toEqual(before);
+    lockedNow = false;
+    await expect(repo.update<ProgramRow>('programs', row.id, 1, { name: 'Renamed' }, 'edit')).resolves.toMatchObject({ revision: 2 });
+    db.close();
+  });
+});

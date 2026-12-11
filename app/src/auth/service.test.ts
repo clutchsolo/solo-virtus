@@ -19,6 +19,10 @@ class MemoryStorage {
   getItem = (k: string) => this.m.get(k) ?? null;
   setItem = (k: string, v: string) => void this.m.set(k, v);
   removeItem = (k: string) => void this.m.delete(k);
+  key = (i: number) => [...this.m.keys()][i] ?? null;
+  get length() {
+    return this.m.size;
+  }
 }
 
 type Behaviour = {
@@ -37,6 +41,7 @@ function world(b: Behaviour = {}) {
   const storage = new MemoryStorage();
   const registry: RegistryOptions = { name: `sv2-registry-svc-${newId()}`, legacy: null };
   const calls: string[] = [];
+  const exchanged: { code: string; flowId: string | null }[] = [];
   let online = true;
   let sid = 0;
   const persist = (user: string, sessionId: string) => {
@@ -68,8 +73,9 @@ function world(b: Behaviour = {}) {
         calls.push('resetPasswordForEmail');
         return { data: {}, error: b.resetError ?? null };
       }) as never,
-      exchangeCodeForSession: (async () => {
+      exchangeCodeForSession: (async (code: string, opts?: { flowId?: string }) => {
         calls.push('exchangeCodeForSession');
+        exchanged.push({ code, flowId: opts?.flowId ?? null });
         await b.onExchange?.();
         if (b.exchange) return b.exchange();
         return { data: { session: persist(USER, 'recovery-session') }, error: null };
@@ -93,7 +99,7 @@ function world(b: Behaviour = {}) {
     online: () => online,
     redirectTo: () => 'https://app.example.invalid/solo/',
   };
-  return { deps, storage, registry, calls, setOnline: (v: boolean) => void (online = v), persist };
+  return { deps, storage, registry, calls, exchanged, setOnline: (v: boolean) => void (online = v), persist };
 }
 
 /** A profile bound to USER, signed in and authorized. */
@@ -314,6 +320,26 @@ describe('password recovery (A37)', () => {
   it('rate-limited reset requests get the two-per-hour message', async () => {
     const w = world({ resetError: { status: 429, code: 'over_email_send_rate_limit' } });
     expect(await requestRecovery(w.deps, 'synthetic-a@example.invalid')).toMatchObject({ ok: false, message: expect.stringContaining('two') });
+  });
+
+  it('passes the link\'s own PKCE flow id to the exchange and strips it from the address bar', async () => {
+    const w = world();
+    const flow = 'a'.repeat(32);
+    expect(link(`?sb_flow_id=${flow}&code=abcdef12-3456`)).toEqual(['/solo/#/account/recover']);
+    await resumeRecovery(w.deps);
+    expect(w.exchanged).toEqual([{ code: 'abcdef12-3456', flowId: flow }]);
+    const v = world();
+    link('?sb_flow_id=not-a-flow-id&code=abcdef12-3456');
+    await resumeRecovery(v.deps);
+    expect(v.exchanged).toEqual([{ code: 'abcdef12-3456', flowId: null }]);
+  });
+
+  it('sign-out and cancel remove every stored PKCE verifier slot, and nothing else', async () => {
+    const w = await boundWorld();
+    const keep = 'sv2-lock-ping';
+    for (const k of ['sv2-auth-code-verifier', 'sv2-auth-flows-code-verifier', `sv2-auth-flow-${'b'.repeat(32)}-code-verifier`, keep]) w.storage.setItem(k, 'x');
+    await signOut(w.deps, 'local');
+    expect([...w.storage.m.keys()]).toEqual([keep]);
   });
 
   it('ignores ordinary app routes', () => {

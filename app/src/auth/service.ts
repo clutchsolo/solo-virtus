@@ -20,7 +20,7 @@ export type ClientLike = { auth: Auth; rpc: (fn: string, args: Record<string, un
 export type Deps = {
   client: () => Promise<ClientLike>;
   discard: () => Promise<void>;
-  storage: Pick<Storage, 'getItem' | 'removeItem'>;
+  storage: Pick<Storage, 'getItem' | 'removeItem'> & Partial<Pick<Storage, 'key' | 'length'>>;
   registry: RegistryOptions;
   online: () => boolean;
   redirectTo: () => string;
@@ -251,7 +251,7 @@ export async function resumeRecovery(d: Deps): Promise<RecoveryState> {
     }
     const c = await d.client();
     try {
-      const { data, error } = await c.auth.exchangeCodeForSession(cap.code);
+      const { data, error } = await c.auth.exchangeCodeForSession(cap.code, cap.flowId ? { flowId: cap.flowId } : undefined);
       if (error || !data.session) {
         const e = (error ?? {}) as { name?: string; code?: string; status?: number };
         await clearRecoveryMarker(d.registry);

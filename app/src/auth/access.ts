@@ -18,9 +18,10 @@ export type Access = { open: true } | Closed;
 export function decideAccess(entry: ProfileEntry, session: StoredSession | null, recoveryPending: boolean): Access {
   if (recoveryPending) return { open: false, reason: 'recovery_pending' };
   if (entry.bindingState === 'unbound') return { open: true };
+  // Another account signed in is reported first (the clearest next step); it is closed either way.
+  if (session && session.userId !== entry.boundUserId) return { open: false, reason: 'other_account' };
   if (entry.lock) return { open: false, reason: entry.lock.reason };
   if (!session) return { open: false, reason: 'signed_out' };
-  if (session.userId !== entry.boundUserId) return { open: false, reason: 'other_account' };
   const a = entry.authorization;
   if (!a || a.userId !== entry.boundUserId || a.status !== 'authorized') return { open: false, reason: 'not_authorized' };
   return { open: true };
