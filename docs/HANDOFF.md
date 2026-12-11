@@ -1,7 +1,6 @@
 # Handoff
 
-_Last updated: 2026-12-10 by Claude Code. **M1** `64011cd`. **M2a** `68f2ffb`. **M2b** `eb9b233`. **M3 planning** `27e13cd`. **M3a merged** as **`42745ec`** (PR #8 at reviewed head `0cf7c67`, AUTH-13). **M3b plan** reviewed and **authorized with A35–A39 (AUTH-14)**, PR #9 (branch `docs/m3b-plan`). **No hosted Supabase project exists yet**; the owner creates `solo-virtus-dev` after PR #9 merges. The V1.2 app is not deployed._
-
+_Last updated: 2026-12-11 by Claude Code. **M1** `64011cd`. **M2a** `68f2ffb`. **M2b** `eb9b233`. **M3a merged** `42745ec` (AUTH-13). **M3b plan** merged via PR #9 (`2fde3df`, AUTH-14). **M3b implementation in progress** on `feat/v1.2-m3b-auth` (draft PR #10): hosted development project set up and verified; authentication core, screens and automated tests done; hosted owner tests D2–D5 and iPhone P1–P5 still to run. **Not merged; nothing deployed.**_
 ## Current state
 
 | Item | State |
@@ -16,8 +15,47 @@ _Last updated: 2026-12-10 by Claude Code. **M1** `64011cd`. **M2a** `68f2ffb`. *
 | V1.1 phone acceptance | **All 11 tests passed, owner-reported** (D27) |
 | Production artwork | Four concepts approved, kept in the external private directory. **Not integrated** (D28). |
 | GitHub Pages side effect | Pages serves `main`'s whole tree, so `/solo-virtus/app/` returns the **unbuilt** `app/index.html` (blank page, no working app, no private data). Source was already public on GitHub. Decision O-9 in `M2_PROPOSAL.md`. |
-| **M3** | **M3a merged `42745ec` (AUTH-13).** Server contract, RLS and tests in `M3_PROPOSAL.md` §11–§13. **M3b authorized** (AUTH-14, A35–A39, `M3B_PLAN.md`); not started. Environment: Windows 11 Home ARM64, hypervisor present, **no WSL, Docker or Supabase CLI**. |
+| **M3** | **M3a merged `42745ec` (AUTH-13).** Server contract, RLS and tests in `M3_PROPOSAL.md` §11–§13. **M3b in progress** (AUTH-14, A35–A39, `M3B_PLAN.md`): see "M3b progress" below. Environment: Windows 11 Home ARM64, hypervisor present, **no WSL, Docker or Supabase CLI**. |
 | Supabase / Garmin | **Development project `solo-virtus-dev` configured** (synthetic only, `M3B_HOSTED_LOG.md`); production project untouched / Garmin: none |
+
+## M3b progress (2026-12-11, branch `feat/v1.2-m3b-auth`, draft PR #10)
+
+**Hosted development project `solo-virtus-dev` (us-east-1), synthetic accounts only.** Full record in `M3B_HOSTED_LOG.md`.
+- Transaction probe; migrations 1–6 applied in order with pre-checks, checksums and success checks.
+- Migration 5 pins the search path of three constant functions (Security Advisor 12 → 9 warnings; the 9 are reviewed and accepted).
+- **A38 finding:** browser copy-paste turned U+00A0 in `private.is_trimmed` into a plain space on the hosted copy. Migration 6 redefines it with ASCII escapes; CI now requires ASCII migration code and compares `is_trimmed` with JavaScript `trim()` code point by code point.
+- **Schema parity confirmed:** the final hosted fingerprint equals CI in every section except `relations`/`default_privileges`. That difference is accepted: the hosted `service_role` has fewer automatic rights.
+- **[OPEN]** The production project `solo-virtus` exists in us-west-2 and is untouched (no production configuration until approved).
+
+**App (`app/src/auth/`, `app/src/pages/account/`):**
+- Registry v2 with a strict upgrade: binding, durable lock, persisted authorization, device id, recovery marker.
+- A single access decision reads only the registry and the stored session (never configuration or flags).
+- Flows:
+  - sign-in (allow-list checked online before any unlock);
+  - sign-out: lock first, then the SDK, then our own session removal whatever the SDK did;
+  - sign out everywhere (refused offline);
+  - authorization recheck on online startup and reconnection; only definitive answers lock;
+  - typed-name binding with device registration and **no upload**;
+  - isolated password recovery: URL stripped before render, marker before the exchange, the link's own PKCE flow id kept, the recovery session never opens a profile.
+- `getRepo()` refuses a closed profile, every write transaction re-checks it, and lock changes in other tabs close the open profile.
+- Screens:
+  - `#/account/sign-in` and `#/account/recover`;
+  - Settings → Account;
+  - the locked-profile screen replaces the data tools while closed.
+- CSP for dev and builds: `connect-src` is `'self'`, plus the one configured origin; dev adds only Vite's HMR socket. A default build has no project origin, because `.env.development.local` is read only in development mode.
+- PH-1, PH-2 and PH-4 are done (phone helper; tests in `phoneTestHelper.test.ts`).
+
+**Tests run (2026-12-11, local Windows/Edge):**
+- lint, typecheck;
+- **297 unit tests** (28 account-flow tests against a fake server, CSP and config, the write guard, registry v2);
+- **73 browser tests**, including the **13 account tests** (B1–B24, B11 record digests, axe at 390 and 1440 px, 44 px targets) on a mock-configured build (`scripts/build-e2e.mjs`, `.invalid` origin, every request answered by the test);
+- build, size (initial JS 74.5 KB gzip), privacy scan, key scan of both builds;
+- CI database job: S1, S2, ASCII and trim parity.
+
+**Next:**
+1. Owner-assisted hosted tests D2 (sign-in A/B/C), D3 (allow-list revocation), D4 (Synthetic D deletion) and D5 (recovery emails to the owner's address; also verifies **[UNVERIFIED]** that the redirect allow-list accepts the SDK's `?sb_flow_id=` parameter).
+2. iPhone P1–P5.
+3. Docs (README, DECISIONS) and PR #10 out of draft for independent review. **No merge without authorization; M3c not started.**
 
 ## M1: what exists (`app/`)
 
