@@ -300,6 +300,16 @@ describe('password recovery (A37)', () => {
     }
   });
 
+  it('a failed link leaves an existing sign-in and other pending reset requests alone', async () => {
+    const w = await boundWorld({ exchange: () => ({ data: { session: null }, error: { name: 'AuthPKCECodeVerifierMissingError' } }) });
+    w.storage.setItem('sv2-auth-code-verifier', 'pending-request');
+    const before = [...w.storage.m.entries()];
+    link('?code=abcdef12-3456');
+    expect((await resumeRecovery(w.deps)).state).toBe('failed');
+    expect([...w.storage.m.entries()]).toEqual(before);
+    expect(await accessFor(w.deps, await w.entry())).toEqual({ open: true });
+  });
+
   it('an error link (expired email) is reported without contacting the server', async () => {
     const w = world();
     link('?error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid');

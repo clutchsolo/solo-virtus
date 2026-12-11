@@ -128,6 +128,14 @@ Also verified by Claude Code (headless, no credentials): the dev page has no CSP
 | A re-added to the allow-list; app reloaded | `restored`; **still locked** (re-adding never unlocks by itself) |
 | A signs in deliberately | Unlocked, "Allowed" |
 
+### D4: synthetic account deletion (A39, 2026-12-11), passed (owner-reported)
+
+| Step | Result |
+|---|---|
+| Synthetic D signs in (private window) and links a profile | Device registered |
+| Before deletion (read-only) | users 5, allowed 4, devices 2, D's devices 1, D's allow-list 1 |
+| Dashboard → Authentication → Users → Delete user (D) | Deleted, no error |
+| After deletion (read-only) | users 4, allowed 3, devices 1 (A's): D's rows cascaded away and nothing else changed; **15 `no_delete` triggers still enabled** |
+
 ## 7. Pending (M3b)
-- D4: Synthetic D deletion.
 - D5: recovery emails.

@@ -254,9 +254,10 @@ export async function resumeRecovery(d: Deps): Promise<RecoveryState> {
       const { data, error } = await c.auth.exchangeCodeForSession(cap.code, cap.flowId ? { flowId: cap.flowId } : undefined);
       if (error || !data.session) {
         const e = (error ?? {}) as { name?: string; code?: string; status?: number };
+        // A failed exchange creates no session. Whatever this browser already had (a normal sign-in, other
+        // pending reset requests) is left alone, so a bad or foreign link can't sign anyone out.
         await clearRecoveryMarker(d.registry);
-        clearStoredSession(d.storage, true);
-        await d.discard();
+        announce('recovery');
         if (e.name === 'AuthPKCECodeVerifierMissingError') return { state: 'failed', message: LINK_MESSAGES.wrong_browser! };
         if (e.name === 'AuthRetryableFetchError' || (e.status ?? 0) >= 500) return { state: 'failed', message: LINK_MESSAGES.temporary! };
         return { state: 'failed', message: linkFailure(e.code ?? '') };
@@ -266,8 +267,7 @@ export async function resumeRecovery(d: Deps): Promise<RecoveryState> {
       return { state: 'set_password' };
     } catch (e) {
       await clearRecoveryMarker(d.registry);
-      clearStoredSession(d.storage, true);
-      await d.discard();
+      announce('recovery');
       return { state: 'failed', message: (e as { name?: string }).name === 'AuthPKCECodeVerifierMissingError' ? LINK_MESSAGES.wrong_browser! : LINK_MESSAGES.temporary! };
     }
   }
