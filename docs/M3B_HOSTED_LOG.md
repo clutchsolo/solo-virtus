@@ -101,8 +101,22 @@ Hosted run of `supabase/checks/schema_fingerprint.sql` (CRLF-normalized version)
 | default_privileges | 3 | differs (`d0d6dc3c…` vs `8a6dc10d…`): same accepted difference |
 | ALL (except extensions) | 530 | differs, because of the two rows above |
 
+## 7a. Owner-assisted hosted tests (app on the dev server `127.0.0.1:5173`, owner's desktop browser)
+
+### D2: sign-in end to end (2026-12-11), passed (owner-reported)
+
+| Step | Result |
+|---|---|
+| Synthetic C (not allow-listed) signs in | Refused: "This account can't use SOLO Virtus sync. You've been signed out on this device; nothing else changed." |
+| Synthetic A signs in, links "This device" (typed name) | "Linked. Nothing was uploaded."; linked profile and "Allowed" shown; device registered |
+| Sign out | "Locked on this device. Signed out on the server."; locked-profile screen |
+| Synthetic B signs in | Still locked: "Another account is signed in on this device." |
+| B signs out, A signs in | Unlocked; data tools back |
+| Browser fully closed and reopened | Still signed in as A; profile opens (B4) |
+
+Also verified by Claude Code (headless, no credentials): the dev page has no CSP violations, the Vite hot-reload socket connects, and the dev CSP `connect-src` is `'self'`, the one project origin and `ws://127.0.0.1:5173` (B14).
+
 ## 7. Pending (M3b)
 - D3: revocation.
 - D4: Synthetic D deletion.
 - D5: recovery emails.
-- D2: end-to-end sign-in with the app.
