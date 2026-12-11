@@ -41,3 +41,4 @@ solo-virtus-artwork/
 solo-virtus-training/
 # Private package folder (specification, backups, artwork, training matrix): never commit
 solo-virtus-private/
+dist-e2e/

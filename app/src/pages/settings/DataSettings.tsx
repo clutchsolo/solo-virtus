@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { LockedProfile } from '../account/AccountSettings';
+import { useAccount } from '../account/useAccount';
 import BackupRestore from './BackupRestore';
 import { describeStorage } from './dataAccess';
 import ProgramImport from './ProgramImport';
@@ -17,6 +19,18 @@ export default function DataSettings() {
       clearInterval(id);
     };
   }, []);
+  const account = useAccount();
+  if (account.loading) return <p className="text-sm text-stone">Checking this profile…</p>;
+  if (account.entry && account.access && !account.access.open) {
+    return (
+      <div className="space-y-6">
+        <LockedProfile entry={account.entry} reason={account.access} online={account.online} />
+        <p className="text-xs text-stone" data-testid="storage-status">
+          Storage: {storage}. Data on this device is stored in the browser and is not encrypted by SOLO Virtus.
+        </p>
+      </div>
+    );
+  }
   return (
     <div className="space-y-6">
       <ProgramImport />

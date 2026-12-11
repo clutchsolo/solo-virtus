@@ -1,8 +1,9 @@
-import { closedMessage, type Closed } from '../../auth/access';
+import { closedMessage, type Access, type Closed } from '../../auth/access';
 import { browserDeps } from '../../auth/deps';
 import { onLockChange } from '../../auth/locks';
-import { accessFor } from '../../auth/service';
-import { openProfileDb, type SvDb } from '../../data/db';
+import { hasCapturedRecovery } from '../../auth/recoveryUrl';
+import { accessFor, recoveryPending } from '../../auth/service';
+import { ENTITY_TABLES, openProfileDb, type SvDb } from '../../data/db';
 import { REGISTRY_DB, ensureDefaultProfile, getProfile, listProfiles, unlistedProfileDatabases, type ProfileEntry } from '../../data/profiles';
 import { Repository } from '../../data/repo';
 
@@ -43,17 +44,37 @@ let stopWatching: (() => void) | null = null;
 function watchLocks(profileId: string) {
   stopWatching?.();
   stopWatching = onLockChange(() => {
-    void assertOpen(profileId).catch(() => {
-      if (!current) return;
-      openDb?.close();
-      openDb = null;
-      current = null;
-      stopWatching?.();
-      stopWatching = null;
-      closedListeners.forEach((fn) => fn());
-    });
+    void assertOpen(profileId).catch(() => closeProfile());
   });
 }
+/** Close the open profile now (A35 step 1: before the SDK is called on sign-out). Records are untouched. */
+export function closeProfile() {
+  if (!current && !openDb) return;
+  openDb?.close();
+  openDb = null;
+  current = null;
+  stopWatching?.();
+  stopWatching = null;
+  closedListeners.forEach((fn) => fn());
+}
+
+/** The default (oldest) profile and whether it may open now. Read-only: viewing never creates the registry, a
+ *  profile or its database. With no profile yet there is nothing to lock (an unbound profile opens). */
+export async function defaultProfileAccess(): Promise<{ entry: ProfileEntry | null; access: Access }> {
+  const exists = (await indexedDB.databases?.())?.some((d) => d.name === REGISTRY_DB) ?? true;
+  const entry = exists ? ([...(await listProfiles())].sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0] ?? null) : null;
+  const pending = exists ? await recoveryPending(browserDeps()) : hasCapturedRecovery();
+  if (!entry) return { entry: null, access: pending ? { open: false, reason: 'recovery_pending' } : { open: true } };
+  return { entry, access: await accessFor(browserDeps(), entry) };
+}
+
+/** Record counts of the default profile, for the binding confirmation (only when it is open). */
+export async function recordCounts(): Promise<{ total: number }> {
+  const repo = await getRepo();
+  const counts = await Promise.all(ENTITY_TABLES.map((t) => repo.db.table(t).count()));
+  return { total: counts.reduce((a, b) => a + b, 0) };
+}
+
 const closedListeners = new Set<() => void>();
 export function onClosedByOtherTab(fn: () => void): () => void {
   closedListeners.add(fn);
