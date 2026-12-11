@@ -15,7 +15,8 @@
 - **Screens:** sign-in, password reset, Settings → Account, locked profile.
 - **Security policy:** CSP for dev and builds.
 - **Phone helper:** PH-1, PH-2, PH-4.
-- **Tests:** 297 unit, 73 browser (13 account tests on a mock-configured build).
+- **Tests:** 298 unit, 73 browser (13 account tests on a mock-configured build).
+- **Owner-assisted:** hosted tests D2–D5 and iPhone P1–P5 passed (owner-reported). A failed reset link no longer clears the current session. A hosted finding: GoTrue refuses local-network IP return addresses.
 
 ### M3b authorized with refinements A35–A39 (AUTH-14)
 - OB-1…OB-7 decided: East US, SQL Editor, the owner's email for recovery tests, supabase-js 2.119.2 after verification, PH-1/PH-2 first, local env file entered by the owner.

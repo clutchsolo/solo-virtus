@@ -270,7 +270,7 @@ ChatGPT independently reviewed the updated PR #6, including the phone-test helpe
 | PH-1 | Certificate-generation failure paths must remove temporary signing keys |
 | PH-2 | Outside-repository folder validation must resist symbolic links and junctions |
 | PH-3 | Correct the outdated doc statement that Safari hasn't been tested (done in the M3 planning PR) |
-| PH-4 | Describe key removal as ordinary file deletion, not guaranteed cryptographic destruction (docs corrected in the M3 planning PR; the helper's printed message still to be changed) |
+| PH-4 | Describe key removal as ordinary file deletion, not guaranteed cryptographic destruction (docs corrected in the M3 planning PR; the helper's printed message changed in M3b) |
 
 **M3 planning authorized:** planning documents and read-only environment checks only (`M3_PROPOSAL.md`). Not authorized:
 - M3 application code;
@@ -449,6 +449,17 @@ ChatGPT reviewed `M3B_PLAN.md` from PR #9. The M3b architecture, development env
 - paid services;
 - software installation;
 - V1.2 deployment.
+
+### M3b implementation record (2026-12-10/11, branch `feat/v1.2-m3b-auth`; recorded by Claude Code; no new approvals)
+- **PH-1, PH-2 and PH-4 done** before the phone helper was reused (OB-6, L-9). Each has tests that failed on the old helper.
+- **Owner decisions during the run:**
+  - leaked-password protection is Pro-only, so it's accepted for development;
+  - the three search-path warnings were fixed in M3b (migration 5);
+  - the hosted `service_role` privilege difference was accepted (stricter than CI);
+  - the Site URL was temporarily set to the phone address for P2 (restored afterwards).
+- **A38 finding:** copy-paste altered one character of `private.is_trimmed` on the hosted copy. Fixed by migration 6, with a new rule: migration code is ASCII-only, checked in CI.
+- **Hosted GoTrue refuses a local-network IP return address** even when allow-listed **[UNVERIFIED cause]**. This matters for future phone tests of email links.
+- Results: `M3B_HOSTED_LOG.md` (D1–D5, P1–P5) and `HANDOFF.md`.
 
 ## Open clarifications
 

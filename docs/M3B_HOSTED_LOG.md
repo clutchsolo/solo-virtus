@@ -149,8 +149,31 @@ Also verified by Claude Code (headless, no credentials): the dev page has no CSP
 | Sign-in with the new password | Works; A's profile stays locked ("Another account is signed in") |
 | Sign-out, then sign-in as A | Profile opens, "Allowed" |
 
-Resolved **[UNVERIFIED]**: the project's redirect allow-list accepts the SDK's `?sb_flow_id=` parameter on the return URL (the valid link reached the app and the exchange succeeded).
+**Correction (2026-12-11, during P2):** D5 alone did not prove that the allow-list accepts the SDK's `?sb_flow_id=` parameter, because the requested address was also the Site URL that GoTrue falls back to. It was then checked without any email: `GET /auth/v1/verify` with an invalid token answers with a redirect to the requested address if it is accepted, otherwise to the Site URL. `http://127.0.0.1:4173/` (listed, not the Site URL) **is accepted with `?sb_flow_id=…`**. The exchange also works after a fallback, because the SDK mirrors the newest request's verifier under its fixed key.
 
 **Fix made before D5** (found while planning it): a failed reset link no longer clears the browser's existing sign-in or other pending reset requests; it only clears its own marker (unit-tested).
 
-## 7. Pending (M3b)
+### iPhone P1–P5 (2026-12-11), all passed (owner-reported; iPhone Safari, procedure `M3B_PHONE_TEST.md`)
+
+| # | Result |
+|---|---|
+| P1 | Signed in as Synthetic A, profile linked; after Safari was fully closed and reopened, still signed in and the profile opens; no certificate warning |
+| P2 | Reset email to the owner's address → link opened in Safari → "Set a new password", address bar cleaned → new password set → sign-in with it (A's profile locked: other account) → sign-out, A signs in → profile opens |
+| P3 | Airplane Mode, in-app navigation without reload: the linked profile opens offline |
+| P4 | Sign-out in Airplane Mode: locked at once with "server couldn't be reached"; back online, Safari closed and reopened: still locked; A signs in: unlocked |
+| P5 | Synthetic B signed in: locked, "Another account is signed in on this device" |
+
+Phone server log: 107 requests, all from the iPhone's address, all successful.
+
+**P2 finding: hosted GoTrue refuses a local-network IP return address.** `https://172.20.10.2:8443/` was refused even when listed exactly and as `…/**`; an unlisted address got the same answer. **[UNVERIFIED cause]**, observed behaviour. Two attempts used up the hourly email limit. Workaround, owner-approved and temporary: Site URL set to `https://172.20.10.2:8443/` for P2, so the fallback reached the phone.
+
+**Restored and checked:**
+- Site URL back to `http://127.0.0.1:5173`; phone entries removed. The email-free check shows the phone address refused and `127.0.0.1:4173` accepted.
+- iPhone: test site data deleted, test CA removed (no longer in Certificate Trust Settings).
+- Computer: firewall test rules removed (the two broad Node.js rules stay off); nothing listening on 8080/8443; test folder deleted; back on the usual Wi-Fi.
+
+## 7. Remaining
+
+- Nothing remains for M3b on the hosted project.
+- Synthetic A and B and the owner's account stay for M3c; Synthetic C stays not allow-listed; Synthetic D is deleted.
+- At the end of M3: pause or delete the development project (§1.8).

@@ -1,6 +1,6 @@
 # Handoff
 
-_Last updated: 2026-12-11 by Claude Code. **M1** `64011cd`. **M2a** `68f2ffb`. **M2b** `eb9b233`. **M3a merged** `42745ec` (AUTH-13). **M3b plan** merged via PR #9 (`2fde3df`, AUTH-14). **M3b implementation in progress** on `feat/v1.2-m3b-auth` (draft PR #10): hosted development project set up and verified; authentication core, screens and automated tests done; hosted owner tests D2–D5 and iPhone P1–P5 still to run. **Not merged; nothing deployed.**_
+_Last updated: 2026-12-11 by Claude Code. **M1** `64011cd`. **M2a** `68f2ffb`. **M2b** `eb9b233`. **M3a merged** `42745ec` (AUTH-13). **M3b plan** merged via PR #9 (`2fde3df`, AUTH-14). **M3b implementation in progress** on `feat/v1.2-m3b-auth` (draft PR #10): hosted development project set up and verified; authentication core, screens and automated tests done; **hosted tests D1–D5 and iPhone P1–P5 passed** (owner-reported). Ready for independent review. **Not merged; nothing deployed.**_
 ## Current state
 
 | Item | State |
@@ -52,10 +52,20 @@ _Last updated: 2026-12-11 by Claude Code. **M1** `64011cd`. **M2a** `68f2ffb`. *
 - build, size (initial JS 74.5 KB gzip), privacy scan, key scan of both builds;
 - CI database job: S1, S2, ASCII and trim parity.
 
+**Owner-assisted tests (2026-12-11), all passed, owner-reported** (details in `M3B_HOSTED_LOG.md`):
+- **D2:** sign-in end to end (C refused, A links, sign-out locks, B can't open, A unlocks, survives a browser restart).
+- **D3:** allow-list revocation (server refuses at once, app locks on its next check, re-adding doesn't unlock).
+- **D4:** Synthetic D deleted cleanly; deletion triggers intact.
+- **D5:** recovery emails (a foreign-browser link is refused without disturbing that browser; valid reset; reused link refused).
+- **iPhone P1–P5:** session persistence, recovery in Safari, offline open, offline sign-out lock, second account refused.
+- Phone helper, certificate, firewall rules, test folder and temporary Supabase URL settings were all removed afterwards, and that was checked.
+- **Fix found during D5 planning:** a failed reset link no longer signs out the current session.
+- **P2 finding:** hosted GoTrue refuses a local-network IP return address **[UNVERIFIED cause]**; worked around with a temporary Site URL.
+
 **Next:**
-1. Owner-assisted hosted tests D2 (sign-in A/B/C), D3 (allow-list revocation), D4 (Synthetic D deletion) and D5 (recovery emails to the owner's address; also verifies **[UNVERIFIED]** that the redirect allow-list accepts the SDK's `?sb_flow_id=` parameter).
-2. iPhone P1–P5.
-3. Docs (README, DECISIONS) and PR #10 out of draft for independent review. **No merge without authorization; M3c not started.**
+1. PR #10 out of draft for **independent review** (ChatGPT + owner).
+2. **No merge without explicit authorization.** M3c is not started and not authorized.
+3. At the end of M3: pause or delete the development project.
 
 ## M1: what exists (`app/`)
 

@@ -21,6 +21,8 @@ Node.js LTS (≥ 22.12; developed on 26.x ARM64). Microsoft Edge (used by the en
 | `npm run lint` / `npm run typecheck` | ESLint (incl. jsx-a11y) / TypeScript strict |
 | `npm test` | Unit tests (Vitest) |
 | `npm run test:e2e` | Layout, navigation, keyboard, zoom, network and axe tests (Playwright + Edge) |
+| `npx playwright test --project=account` | M3b account flows only: a separate build (`scripts/build-e2e.mjs`, `dist-e2e/`, port 4174) configured for a mock `.invalid` project origin; every request to it is answered by the test |
+| `npx vite build --mode development` | Build that includes the development sign-in configuration from the git-ignored `.env.development.local` (iPhone tests, `docs/M3B_PHONE_TEST.md`). A normal `npm run build` has no sign-in configuration. |
 | `npm run size` | Bundle budget: initial JS ≤ 250 KB gzip; also prints lazy chunks, CSS and font sizes |
 | `npm run privacy` | No private paths tracked; no test fixtures in `dist/`. Locally, set `SV_PRIVATE_DENYLIST=<file outside the repo>` to also scan tracked files for private terms. |
 
