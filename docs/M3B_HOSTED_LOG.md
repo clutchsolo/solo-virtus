@@ -89,8 +89,19 @@ Every value is as designed (`M3B_PLAN.md` §1.3 step 5).
 | `unused_index` | 22: the `*_feed` indexes (15 tables), `*_parent` (6), `private.row_history_row` | **Kept.** The database is empty, and they serve the change feed, dependency checks and audit history from M3c on. |
 | `unindexed_foreign_keys` | `private.entity_parents → entity_tables` | **Accepted.** Two tiny, fixed configuration tables, written once by the migrations. |
 
+### Final schema fingerprint after migration 6 (2026-12-11): parity confirmed (A38, S2)
+
+Hosted run of `supabase/checks/schema_fingerprint.sql` (CRLF-normalized version) compared with CI run 48626813886:
+
+| Section | Items | Hosted = CI |
+|---|---|---|
+| columns, configuration, constraints, extensions, indexes, policies, schemas, triggers | 200, 39, 75, 3, 53, 30, 3, 59 | **equal** |
+| functions | 40 | **equal** (`d993ec6525367ef5ebaeeaae4191d3aa`): every function body is identical to what CI tested |
+| relations | 28 | differs (`7ac12a5d…` vs `8696865d…`): accepted `service_role` privilege difference only (item detail above) |
+| default_privileges | 3 | differs (`d0d6dc3c…` vs `8a6dc10d…`): same accepted difference |
+| ALL (except extensions) | 530 | differs, because of the two rows above |
+
 ## 7. Pending (M3b)
-- S2: final fingerprint after migration 6 (expected: all sections equal to CI except `relations` and `default_privileges`, the accepted `service_role` difference).
 - D3: revocation.
 - D4: Synthetic D deletion.
 - D5: recovery emails.
