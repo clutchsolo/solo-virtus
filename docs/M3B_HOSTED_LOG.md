@@ -116,7 +116,18 @@ Hosted run of `supabase/checks/schema_fingerprint.sql` (CRLF-normalized version)
 
 Also verified by Claude Code (headless, no credentials): the dev page has no CSP violations, the Vite hot-reload socket connects, and the dev CSP `connect-src` is `'self'`, the one project origin and `ws://127.0.0.1:5173` (B14).
 
+### D3: revocation through the allow-list (2026-12-11), passed (owner-reported)
+
+| Step | Result |
+|---|---|
+| Synthetic A removed from `private.allowed_accounts` | `removed` |
+| Acting as A (SQL, rolled back): `sv_auth.is_allowed()`, visible `public.sets` | `false`, 0 |
+| Acting as A (SQL, rolled back): `public.sv_account_status(1)` | error `sv:not_authorized` |
+| App reloaded online (A still signed in) | Locked: "…not currently allowed to use SOLO Virtus sync. It stays locked." |
+| A signs in again | Refused ("can't use SOLO Virtus sync"); profile stays locked |
+| A re-added to the allow-list; app reloaded | `restored`; **still locked** (re-adding never unlocks by itself) |
+| A signs in deliberately | Unlocked, "Allowed" |
+
 ## 7. Pending (M3b)
-- D3: revocation.
 - D4: Synthetic D deletion.
 - D5: recovery emails.
