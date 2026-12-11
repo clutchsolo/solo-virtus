@@ -13,10 +13,24 @@ export default defineConfig({
     channel: process.env.PW_CHANNEL ?? 'msedge',
     trace: 'off',
   },
-  webServer: {
-    command: 'npm run build && npm run preview',
-    url: 'http://127.0.0.1:4173/',
-    reuseExistingServer: !process.env.CI,
-    timeout: 120_000,
-  },
+  projects: [
+    { name: 'app', testIgnore: /account\.spec\.ts/ },
+    // M3b account flows: a separate build configured for a mock project origin (scripts/build-e2e.mjs);
+    // every request to it is answered by the test, so nothing reaches a real server.
+    { name: 'account', testMatch: /account\.spec\.ts/, use: { baseURL: 'http://127.0.0.1:4174/' } },
+  ],
+  webServer: [
+    {
+      command: 'npm run build && npm run preview',
+      url: 'http://127.0.0.1:4173/',
+      reuseExistingServer: !process.env.CI,
+      timeout: 120_000,
+    },
+    {
+      command: 'node scripts/build-e2e.mjs && npx vite preview --outDir dist-e2e --port 4174 --strictPort',
+      url: 'http://127.0.0.1:4174/',
+      reuseExistingServer: !process.env.CI,
+      timeout: 120_000,
+    },
+  ],
 });

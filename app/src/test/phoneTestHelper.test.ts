@@ -1,6 +1,6 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { X509Certificate } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { request } from 'node:https';
 import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -11,6 +11,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 const script = resolve(__dirname, '../../scripts/phone-test.mjs');
 const run = (...argv: string[]) => spawnSync(process.execPath, [script, ...argv], { encoding: 'utf8' });
+const runWith = (env: Record<string, string>, ...argv: string[]) => spawnSync(process.execPath, [script, ...argv], { encoding: 'utf8', env: { ...process.env, ...env } });
+const repoRoot = resolve(__dirname, '../../..');
+const keyFiles = (d: string): string[] => (existsSync(d) ? readdirSync(d, { recursive: true, encoding: 'utf8' }).filter((f) => /\.(key|csr|srl)$/.test(f)) : []);
 const IP = '127.0.0.1';
 
 const output = new WeakMap<ChildProcess, string[]>();
@@ -128,4 +131,88 @@ describe('phone test helper', () => {
     expect(crt.body).not.toMatch(/PRIVATE KEY/);
     expect(await step('the server stops by itself', exited, child)).toBe(0);
   }, 30_000);
+
+  // PH-1: a failure part-way through certificate generation leaves no private key behind.
+  for (const point of ['ca', 'server']) {
+    it(`PH-1: a failure after the ${point} key was created removes every temporary key`, () => {
+      const d = mkdtempSync(join(tmpdir(), 'sv-phone-ph1-'));
+      try {
+        const r = runWith({ SV_PHONE_TEST_FAIL_AFTER: point }, 'cert', '--dir', d, '--ip', IP);
+        expect(r.status).toBe(1);
+        expect(r.stderr).toMatch(/certificate generation failed .*every temporary key file were removed/);
+        expect(existsSync(join(d, 'tls'))).toBe(false);
+        expect(keyFiles(d)).toEqual([]);
+      } finally {
+        rmSync(d, { recursive: true, force: true });
+      }
+    }, 30_000);
+  }
+
+  it('PH-4: the printed message calls key removal an ordinary file deletion', () => {
+    const d = mkdtempSync(join(tmpdir(), 'sv-phone-ph4-'));
+    try {
+      const r = run('cert', '--dir', d, '--ip', IP);
+      expect(r.status, r.stderr).toBe(0);
+      expect(r.stdout).toMatch(/ordinary file deletion, not guaranteed secure erasure/);
+      expect(r.stdout).not.toMatch(/cannot sign anything else\./);
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  // PH-2: links and junctions can't smuggle the repository in. "cert" without --ip stops right after the folder
+  // check, so even a broken check could never write anything.
+  describe('PH-2: links and junctions', () => {
+    let base: string;
+    const links: string[] = [];
+    const link = (target: string, path: string) => {
+      symlinkSync(target, path, 'junction'); // a junction on Windows (no admin rights needed), a symlink elsewhere
+      links.push(path);
+      return path;
+    };
+    beforeAll(() => {
+      base = mkdtempSync(join(tmpdir(), 'sv-phone-ph2-'));
+    });
+    afterAll(() => {
+      for (const l of links.reverse()) unlinkSync(l); // remove the links themselves first, never their targets
+      rmSync(base, { recursive: true, force: true });
+    });
+
+    it('refuses a folder that is a link into the repository', () => {
+      const l = link(resolve(__dirname), join(base, 'into-repo'));
+      const r = run('cert', '--dir', l);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toMatch(/outside the repository/);
+    });
+
+    it('refuses a not-yet-existing folder below a link into the repository', () => {
+      const l = link(resolve(__dirname), join(base, 'into-repo-2'));
+      const r = run('cert', '--dir', join(l, 'not-yet', 'there'));
+      expect(r.status).toBe(1);
+      expect(r.stderr).toMatch(/outside the repository/);
+      expect(existsSync(join(__dirname, 'not-yet'))).toBe(false);
+    });
+
+    it('refuses a folder that contains the repository', () => {
+      const r = run('cert', '--dir', resolve(repoRoot, '..'));
+      expect(r.status).toBe(1);
+      expect(r.stderr).toMatch(/may not contain it/);
+    });
+
+    it('refuses a site, fixtures or tls subfolder that is a link', () => {
+      for (const name of ['site', 'fixtures', 'tls']) {
+        const d = mkdtempSync(join(base, `sub-${name}-`));
+        link(resolve(__dirname), join(d, name));
+        const r = run('cert', '--dir', d);
+        expect(r.status, name).toBe(1);
+        expect(r.stderr).toMatch(/link or junction/);
+      }
+    });
+
+    it('still accepts a plain folder outside the repository', () => {
+      const d = mkdtempSync(join(base, 'plain-'));
+      const r = run('cert', '--dir', d); // passes the folder check, then stops at the missing --ip
+      expect(r.stderr).toMatch(/--ip must be an IPv4 address/);
+    });
+  });
 });

@@ -187,18 +187,18 @@ All run in a disposable Supabase stack inside GitHub Actions, with synthetic dat
 
 ## M3b — authentication, authorization and account binding (AUTH-14)
 
-Planned in `M3B_PLAN.md` §5. Synthetic accounts only; no upload. **Status:** authorized, not implemented.
+Planned in `M3B_PLAN.md` §5. Synthetic accounts only; no upload. **Status:** implemented on `feat/v1.2-m3b-auth` (PR #10); every item below passed, 2026-12-11; **awaiting independent review** (not merged).
 
-- [ ] Automated B1–B24, including:
+- [x] Automated B1–B24, including:
   - durable local lock: offline and failed SDK sign-out, stale session restoration, tabs, subsequent sign-in (A35);
   - authorization persistence and recheck classification (A36);
   - recovery isolation and failure links, URL cleaning, no secrets logged (A37).
-- [ ] Database S1 (A39: user deletion with cascades and tombstone protection) and S2 (A38: schema fingerprint).
-- [ ] Development project D1–D5:
+- [x] Database S1 (A39: user deletion with cascades and tombstone protection) and S2 (A38: schema fingerprint).
+- [x] Development project D1–D5:
   - transaction probe, ordered migrations, checksums and parity (A38);
   - Security Advisor findings reviewed individually;
   - revocation;
   - synthetic account deletion (A39);
   - hosted recovery cases.
-- [ ] iPhone Safari P1–P5, after PH-1/PH-2.
-- [ ] CSP (build strict; dev only what Vite needs), no privileged credentials in `dist/`, regression, privacy and secret scans, dependency audit, CI, production V1.1 check.
+- [x] iPhone Safari P1–P5, after PH-1/PH-2 (owner-reported).
+- [x] CSP (build strict; dev only what Vite needs), no privileged credentials in `dist/`, regression, privacy and secret scans, dependency audit (0 vulnerabilities), CI, production V1.1 check (live `index.html` identical to `bca168e`).

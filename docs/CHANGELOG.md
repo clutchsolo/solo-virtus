@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### M3b implementation (in progress, branch `feat/v1.2-m3b-auth`, AUTH-14)
+- **Hosted development project** set up and verified: migrations 1–6, permissions, configuration, Security Advisor review, and schema parity with CI (`M3B_HOSTED_LOG.md`).
+- **Migration 5** pins the search path on the three constant functions.
+- **Migration 6** makes `private.is_trimmed` ASCII-only, after a copy-paste altered U+00A0 on the hosted copy (A38 finding).
+- **CI guards:** ASCII-only migration code; trim parity with JavaScript; fingerprints ignore CRLF; S1 deletion tests.
+- **Authentication:**
+  - registry v2;
+  - durable local lock (A35), persisted and rechecked authorization (A36), isolated password recovery (A37);
+  - explicit typed-name binding with no upload;
+  - write guard; cross-tab lock.
+- **Screens:** sign-in, password reset, Settings → Account, locked profile.
+- **Security policy:** CSP for dev and builds.
+- **Phone helper:** PH-1, PH-2, PH-4.
+- **Tests:** 298 unit, 73 browser (13 account tests on a mock-configured build).
+- **Owner-assisted:** hosted tests D2–D5 and iPhone P1–P5 passed (owner-reported). A failed reset link no longer clears the current session. A hosted finding: GoTrue refuses local-network IP return addresses.
+
 ### M3b authorized with refinements A35–A39 (AUTH-14)
 - OB-1…OB-7 decided: East US, SQL Editor, the owner's email for recovery tests, supabase-js 2.119.2 after verification, PH-1/PH-2 first, local env file entered by the owner.
 - **`M3B_PLAN.md` updated:**
