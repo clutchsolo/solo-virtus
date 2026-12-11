@@ -30,7 +30,17 @@ Default privileges observed in `public` before the migrations: for objects creat
 | 2 | `20261209100100_sv_validation.sql` | 23,299 | `0e178dad8b4be0e9f22b5164a25a0b9bc105f1c8cfca86a063f29b323c45e9cb` | true | Success, no rows | true |
 | 3 | `20261209100200_sv_generated_schemas.sql` | 56,638 | `16122e7a0bdbc804c23a49b8a5776993982d5875c6b44e8c87d61ed8b87a7787` | true | Success, no rows | true (15 row schemas, 1 program schema) |
 | 4 | `20261209100300_sv_rpc.sql` | 40,178 | `a0f79801d3d510d1ff14837d43ac6ba11f633c2d6cdb20627035bb3b5e2a1092` | true | Success, no rows | true (8 `sv_` functions) |
-| 5 | `20261210100000_sv_search_path.sql` | — | — | — | **pending** (M3b PR) | — |
+| 5 | `20261210100000_sv_search_path.sql` (commit `7edba64`) | 652 | `cc14f13b392402072533848cafa6fa9e99ff09faae620612ef9ce6ab7e54af71` | true | Success, no rows | true (search path pinned on the 3 functions; values unchanged). Security Advisor afterwards: **9 warnings** (the 3 `function_search_path_mutable` gone) |
+| 6 | `20261210100100_sv_is_trimmed_ascii.sql` (commit `33fc457`, CI-tested in run 48626813886) | 1,055 | `2f700d8f1366a0be56b70c82b1e76f69aca05d201446c9c9abfd7cbd6850f87b` | true, true, true (bug present) | Success, no rows (code part pasted; comments are not stored) | true: behaves like JavaScript `trim()`, body ASCII-only, search path pinned, definition md5 `6423cb6d…2781` = CI, ACL unchanged (owner only) |
+
+### A38 finding: copy-paste altered one function (2026-12-10)
+
+The first hosted fingerprint differed from CI in `functions`, `relations` and `default_privileges`. Item-by-item comparison (`supabase/checks/schema_fingerprint_detail.sql`, 71 items on each side):
+
+- **Line endings:** 37 multi-line function bodies arrived with Windows line endings (CRLF). Whitespace only: no string literal in any migration spans a line. The fingerprint queries now normalize CRLF to LF.
+- **`private.is_trimmed`: a real difference.** Its regular expression spelled JavaScript's whitespace as literal Unicode characters. In the hosted copy, **U+00A0 (no-break space) had become an ordinary space**; the other 9 characters survived. Effect: the server would have accepted an exercise or phase name starting or ending with a no-break space, which the app rejects. No data was affected (nothing has been uploaded). Fixed by migration 6, which uses ASCII `\uXXXX` escapes.
+- **Rule since then:** migration code must be ASCII (CI checks every M3b file outside comments, and that no stored function body contains non-ASCII); `is_trimmed` is compared with JavaScript for every code point up to U+3100 plus U+FEFF.
+- **Privileges of `service_role` (accepted):** the hosted project grants the admin role fewer rights than CI's local stack (no automatic table and function rights, from "automatically expose new tables" being off). Stricter, unused by the app, no effect on `anon`/`authenticated`, RLS or ownership; all other items match.
 
 
 ## 4. Permissions (read-only check after migration 4)
@@ -80,8 +90,7 @@ Every value is as designed (`M3B_PLAN.md` §1.3 step 5).
 | `unindexed_foreign_keys` | `private.entity_parents → entity_tables` | **Accepted.** Two tiny, fixed configuration tables, written once by the migrations. |
 
 ## 7. Pending (M3b)
-- Migration 5 (search path), applied with the same procedure; then Security Advisor rerun.
-- S2: schema fingerprint compared with CI.
+- S2: final fingerprint after migration 6 (expected: all sections equal to CI except `relations` and `default_privileges`, the accepted `service_role` difference).
 - D3: revocation.
 - D4: Synthetic D deletion.
 - D5: recovery emails.
