@@ -137,5 +137,20 @@ Also verified by Claude Code (headless, no credentials): the dev page has no CSP
 | Dashboard → Authentication → Users → Delete user (D) | Deleted, no error |
 | After deletion (read-only) | users 4, allowed 3, devices 1 (A's): D's rows cascaded away and nothing else changed; **15 `no_delete` triggers still enabled** |
 
+### D5: password recovery to the owner's address (A37, 2026-12-11), passed (owner-reported; 2 emails, within the 2-per-hour limit)
+
+| Step | Result |
+|---|---|
+| Email 1 requested in a private window; its link pasted into the normal window | Refused: "This link must be opened in the browser where you asked for it…"; address bar cleaned to `#/account/recover`; the normal window's Synthetic A sign-in and open profile **unchanged** |
+| Email 2 requested and opened in the normal window | "Set a new password"; address bar cleaned |
+| Reload before setting a password | Still "Set a new password" (no profile opens) |
+| New password set | "Password changed. Sign in with your new password." |
+| Same link opened again | Refused: "This link has expired. Request a new one below." (GoTrue reports a reused link as expired) |
+| Sign-in with the new password | Works; A's profile stays locked ("Another account is signed in") |
+| Sign-out, then sign-in as A | Profile opens, "Allowed" |
+
+Resolved **[UNVERIFIED]**: the project's redirect allow-list accepts the SDK's `?sb_flow_id=` parameter on the return URL (the valid link reached the app and the exchange succeeded).
+
+**Fix made before D5** (found while planning it): a failed reset link no longer clears the browser's existing sign-in or other pending reset requests; it only clears its own marker (unit-tested).
+
 ## 7. Pending (M3b)
-- D5: recovery emails.
