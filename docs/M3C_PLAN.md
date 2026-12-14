@@ -1,6 +1,6 @@
 # M3c Plan — Synchronization engine (revised proposal, for independent re-review)
 
-_Status: **REVISED PROPOSAL, not approved for implementation.**
+_Status: **APPROVED (AUTH-17, 2026-12-14). M3c-1 implemented** on `feat/v1.2-m3c-sync` (§20), awaiting independent review; **M3c-2 and M3c-3 not authorized.**
 - **History:**
   - prepared under AUTH-15 (2026-12-13);
   - reviewed under **AUTH-16**: the architecture and three-stage approach are accepted, owner decisions O-C1…O-C7 are approved, and refinements **A40–A46** are required;
@@ -84,7 +84,7 @@ These are new stores only. Entity stores, the outbox and the entity validation s
 | Store | Key | Holds |
 |---|---|---|
 | `sync_state` | `key` | One record per profile:<br>• `boundUserId`, `deviceId`;<br>• `cursor` (acknowledged watermark) and `pullSession` (page token, `W`, pages applied);<br>• `init` (§6);<br>• `syncGen` (§8.4), `roundsCompleted`;<br>• `lastSuccessAt`, `lastError`, `pausedReason`. |
-| `server_meta` | `[table+row_id]` | **A41**, three values per record:<br>• `known_revision`: latest server revision this device knows of. Used **only** as the compare-and-set base;<br>• `applied_revision`: latest server revision whose **canonical content is applied locally**;<br>• `applied_sha256`: hash of that content. |
+| `server_meta` | `[table+row_id]` | **A41, refined by AUTH-17 §3** (§20.1), four values per record:<br>• `known`: highest server revision this device has heard of. Never decreases. **Never** used as a compare-and-set base;<br>• `base`: the server revision the local copy (before pending edits) is based on. **Pending edits are sent against it**;<br>• `applied`: latest server revision whose **canonical content is applied locally**;<br>• `applied_sha256`: hash of that content.<br>Also `base_deleted` and `server_profile_id` (§20.2). |
 | `sync_inflight` | `op_id` | Immutable envelopes (§4.2) |
 | `sync_snapshot` | `[init_id+table+row_id]` | **A40:** the approved initial-upload snapshot, as **exact canonical payload copies**. Write-once. Kept until completion succeeds, plus the post-completion check. |
 | `sync_conflicts` | `id`, index `[table+row_id]` | **A42:** the original envelope, the returned server version and revision, the local record at the time, the reason and `status` (`open`, `resolved`, `superseded`). Rows are never deleted automatically. |
@@ -104,10 +104,10 @@ Decided at freeze time, per record:
 | Local situation | Server op | Base |
 |---|---|---|
 | Live, no `server_meta` (never on the server) | `insert` | null |
-| Live, known on the server | `update` with the full current record. The server merges allowed fields; immutable and unknown fields and the stored `schema_version` survive (M3a §13, F13a) | `known_revision` |
-| Tombstoned locally, known on the server | `delete` | `known_revision` |
+| Live, known on the server | `update` with the full current record. The server merges allowed fields; immutable and unknown fields and the stored `schema_version` survive (M3a §13, F13a) | `base` (AUTH-17) |
+| Tombstoned locally, known on the server | `delete` | `base` (AUTH-17) |
 | Tombstoned locally, never on the server | no op. The outbox entries are settled locally | — |
-| Live after a tombstone the server knows | `undelete` | `known_revision` |
+| Live after a tombstone the server knows | `undelete` | `base` (AUTH-17) |
 | Conflict "keep mine" (§7) | `update`, or `replace` where the whole record must win (never for immutable tables) | the conflict's server revision, re-checked (§7.2) |
 
 **[UNVERIFIED]:** that every M2 write path changes only allowed fields. CI test C5 replays all M2 write paths through `update` and requires `applied`. A path that fails gets a documented `replace` mapping instead, approved in review.
@@ -135,7 +135,7 @@ Each response is settled in **one local transaction**, under the commit guard (�
 
 | Result | Local effect |
 |---|---|
-| `applied`, `replayed`, `noop` | • `known_revision = max(known, returned)`.<br>• Delete the envelope and the record's outbox entries with `seq ≤ covers_seq`; **later entries stay pending**.<br>• `applied_revision` changes **only if** the returned revision's content is certainly what this device holds: `insert`/`replace`/`undelete` applied, whose stored content is exactly the payload, and no later local edit exists. Then `applied_revision = returned`, `applied_sha256 = payload_hash`.<br>• For `update`/`delete` the server **merges**, so the merged content isn't known locally: `applied_revision` stays. The next pull returns that revision, and §5.2 compares and applies it. |
+| `applied`, `replayed`, `noop` | • `known = max(known, returned)`; `base = returned` (this device's own write is the new base).<br>• Delete the envelope and the record's outbox entries with `seq ≤ covers_seq`; **later entries stay pending**.<br>• `applied_revision` changes **only if** the returned revision's content is certainly what this device holds: `insert`/`replace`/`undelete` applied, whose stored content is exactly the payload, and no later local edit exists. Then `applied_revision = returned`, `applied_sha256 = payload_hash`.<br>• For `update`/`delete` the server **merges**, so the merged content isn't known locally: `applied_revision` stays. The next pull returns that revision, and §5.2 compares and applies it. |
 | `conflict` | `sync_conflicts` with the original envelope, the server version and revision. Outbox entries stay; the record is blocked from freezing until resolved. |
 | `rejected` (not `update_required`) | `sync_failed`; outbox entries stay; blocked until the user retries or discards explicitly. |
 | `update_required` | Stop this profile's sync ("needs an update"). Envelopes stay, nothing discarded (A33). |
@@ -159,9 +159,9 @@ Each response is settled in **one local transaction**, under the commit guard (�
 
 ### 5.2 Applying a pulled row (A30, A41, F17)
 For a pulled row with revision R and content C:
-1. **R ≤ `applied_revision`:** already applied. Raise `known_revision` to at least R; nothing else.
+1. **R ≤ `applied_revision`:** already applied. Raise `known` to at least R; nothing else. **R < `base`** (older than this device's own acknowledged write): superseded; a newer version will be delivered.
 2. **The record has pending local work** (outbox entries after the last settle, in flight, open conflict or failure):
-   - don't overwrite; raise `known_revision` to R;
+   - don't overwrite; raise `known` to R, but **leave `base` unchanged**: the pending edit is still sent against the version it was made on, so a concurrent server edit comes back as a conflict holding both versions (AUTH-17 §3);
    - store `(R, C)` in `sync_deferred` as `pending_local`, replacing an older deferred version for that record;
    - when the pending work settles, re-evaluate: R is applied if it is still the newest server version and no newer local edit exists.
 
@@ -170,7 +170,7 @@ For a pulled row with revision R and content C:
 4. **A tombstone for a record that still has live local children:** defer as `has_live_children`.
 5. **Otherwise, apply it** through the repository's remote-apply path:
    - write the record and its prior version to `record_revisions` (reason `sync`);
-   - set `applied_revision = known_revision = R` and `applied_sha256`;
+   - set `applied = base = R`, `known = max(known, R)` and `applied_sha256`;
    - raise the change counter (stale previews are refused, §13.2);
    - **no outbox entry**.
 
@@ -220,7 +220,7 @@ Each state is written before the step it starts.
 3. **Interruption** (closing the browser, lost responses, restart) resumes with the same claim (`resumed`) and the same snapshot. Resent ops are `replayed`. **Edits, deletes and undeletes made meanwhile stay pending (`seq > B`)** and never alter the snapshot (A40 tests).
 4. **`sv_complete_initial_upload(init_id, count, digest)`**, both computed from the snapshot:
    - **`initialized`:**
-     - for each snapshot record, `known_revision` and `applied_revision` = its server revision and `applied_sha256` = its hash (the server stored exactly that payload);
+     - for each snapshot record, `known`, `base` and `applied` = its server revision and `applied_sha256` = the hash of the **snapshot** payload (what the server stored). If the current local record differs from the snapshot (edited after approval), it is **not** marked as synchronized: its later outbox entries (`seq > B`) stay pending and are sent against that `base` (AUTH-17 §3, carried to M3c-2);
      - outbox entries with `seq ≤ B` are settled;
      - entries with `seq > B` stay and are pushed as ordinary sync;
      - the snapshot is deleted only after a post-completion check (manifest count and digest equal).
@@ -460,7 +460,12 @@ Design system, mobile-first, 44 px targets, axe-checked.
   - server: additive and deployed first; `update_required` otherwise (A33).
 
 ## 14. Performance and free-tier budgets (A46)
-**Free-tier limits are re-verified against the official Supabase pages immediately before M3c-1 starts**, and recorded with the date. Last verified 2026-12-09 (`M3_PROPOSAL.md` §3). No paid service is authorized.
+**Free-tier limits are re-verified against the official Supabase pages immediately before each stage starts**, and recorded with the date. No paid service is authorized.
+
+**Re-verified 2026-12-14, before M3c-1** (supabase.com/pricing; docs: billing-on-supabase, manage-your-usage/egress, manage-your-usage/database-size):
+- database size 500 MB per project; egress 5 GB uncached + 5 GB cached per month; 50,000 monthly active users; 2 active free projects; paused after 1 week of inactivity; no automatic backups; unlimited API requests;
+- **also relevant:** the Free disk is a **fixed 2 GB** (no autoscaling): at **95 % it becomes read-only**, and a full disk stops the database until an upgrade. Exceeding the database-size quota can place the organization under a fair-use restriction (requests answered `402`); exceeding egress triggers a notice and a grace period. Neither is billed on Free, but either can stop sync, so budgets stay far below them (44 MB measured for three years, ≈ 9 % of the quota, ≈ 2 % of the disk);
+- request, response and row size limits are not stated on these pages (the server's own limits apply: §4.2, §5.1).
 
 | Item | Budget / basis |
 |---|---|
@@ -598,10 +603,35 @@ The client engine runs in Node (fake-indexeddb) against the CI stack. Accounts: 
 | Refinement | Where | How it is addressed |
 |---|---|---|
 | **A40** immutable approved snapshot | §6.2–§6.3, §3 `sync_snapshot`, C45, C25 | Exact canonical payload copies are stored at confirmation, in one transaction that re-checks the preview's change counter (stale → refresh and re-confirm). An outbox boundary B splits approved from later work. The upload sends only snapshot copies; edits, deletes, undeletes and restarts after approval stay pending and are tested |
-| **A41** known vs applied revisions | §3 `server_meta`, §4.3, §5.2, C41–C42 | `known_revision` for compare-and-set; `applied_revision` + `applied_sha256` for content. `update`/`delete` acknowledgements never advance `applied_revision`, so the pull applies server-merged content. Deferred rows leave only when applied, superseded or resolved |
+| **A41** known vs applied revisions | §3 `server_meta`, §4.3, §5.2, C41–C42 | *(Refined by AUTH-17, §20.1: the compare-and-set base is `base`, not `known`.)* `known_revision` for compare-and-set; `applied_revision` + `applied_sha256` for content. `update`/`delete` acknowledgements never advance `applied_revision`, so the pull applies server-merged content. Deferred rows leave only when applied, superseded or resolved |
 | **A42** conflict resolution safety | §7, C43–C44 | Original envelope, server version and later edits kept. Resolution uses a preview with expected local and server revisions, re-checked in the commit (changed → re-confirm). No choice silently discards later edits. Ordinary tombstones, edit-vs-delete and protected-record deletes are distinguished |
 | **A43** take-over and approval boundaries | §6.4–§6.5, C46–C47, C50 | Interrupted uploads stay claim-bound. Take-over downloads into staging and shows server-only, snapshot, union and conflicts, with a typed confirmation. Only snapshot records and explicit choices are uploaded; count and canonical digest are verified. `stale_initialization` never falls through to ordinary sync without consent (`blocked_needs_choice`) |
 | **A44** backup/restore/sync coordination | §4.2, §9, §13, C27, C51 | A transaction and lock table for every operation. A single-transaction restore plus a single-transaction freeze means no partial restore is uploaded. Remote apply invalidates previews. Replace and undo describe cross-device effects, including protected records. Diagnostics in backup format 2 (versioned, validated, capped, read-only). Sync state, credentials, envelopes and diagnostics are never restored |
 | **A45** authentication and sign-out | §8, C13–C21b, C48, C52 | The context is checked before every request and commit (ack, completion, resolution included). Lock → `syncGen` gap and browser closure covered, with startup repair. The gap is documented accurately. **Global sign-out corrected:** not confirmed → other devices may sync indefinitely. Safe retry by signing in as the recorded account. "Upload now, then sign out" has cancel and a timeout, and never blocks sign-out |
 | **A46** convergence and resources | §14, C22, C28, C49, §15 stage table | Per-record content, revision, tombstone, conflict and pending-op comparison over randomized rounds covering every listed fault. Bytes, storage, growth and durations are measured. Free-tier limits are re-verified before implementation |
 | Sequencing (§3 of AUTH-16) | §15 (stage column), §16 | Every criterion names its stage. Initialization tests sit in M3c-2. No stage claims later features. Separate PR and review per stage |
+
+## 20. Implementation notes (M3c-1, AUTH-17)
+
+### 20.1 Revision semantics (AUTH-17 §3)
+AUTH-17 sharpened A41: **learning about a newer server revision must never rebase pending local edits onto it.** Implemented with a fourth value, `base`:
+- a pending edit is always sent against `base`, the server revision whose content the edit was made on;
+- `known` only records what the device has heard of (never decreases, including when an older deferred row is processed later) and is never a compare-and-set base;
+- a newer remote revision pulled while an edit is pending is deferred and raises `known` only, so the push meets the newer revision as a `stale` **conflict that keeps both versions**, instead of overwriting the remote edit;
+- `base` advances only when this device's own write is acknowledged (the server applied it exactly on top of `base`) or when server content is applied locally.
+
+Regression tests: `engine.test.ts` ("AUTH-17 …" and C41). Each fails if the safeguard is removed (mutation-checked: using `known` as the base, advancing `applied` on merged acknowledgements, and letting `known` decrease each make a test fail).
+
+**Carried to M3c-2 (initialization):** after completion, `applied`/`applied_sha256` describe the approved **snapshot** content, never the current local record. Later local edits stay pending and are never represented as synchronized (§6.3).
+
+### 20.2 Other decisions made while implementing (for review)
+- **`profile_id` is provenance, not content.** Each device's profile has its own id. The server keeps the value a record was first written with; the engine sends that value back (`server_profile_id`) and stores its own locally. Content hashes and comparisons exclude `profile_id`, `revision` (a local counter) and `owner_id`.
+- **One envelope covers one run of entries:** consecutive edits, or one delete. Envelope payloads are the outbox snapshots, so a rename followed by a delete is sent as an `update` and then a `delete`, never merged into one.
+- **Replace intent.** Whole-record overwrites (restore Replace, restore undo) now mark their outbox entry `intent: 'replace'`. That is an additive optional field; nothing else in the outbox changed. Sync then sends `replace`, because an `update` may only change the table's editable fields.
+- **Protected deletes:** a remote tombstone of a session, session exercise, set or activity is applied as an ordinary delete only if it deleted **exactly this device's version** (equal content apart from `deleted_at`/`updated_at`). Otherwise it is held as a `protected_delete` conflict.
+- **Hashing inside transactions** uses a synchronous SHA-256 (`domain/sha256sync.ts`, checked against `crypto.subtle`), because awaiting `crypto.subtle` inside an IndexedDB transaction lets it commit early.
+- **Schema v3** adds the seven stores of §3 (`sync_snapshot` is created now for M3c-2 and stays empty). Backups list them under exclusions and never export them; the manifest's `schema_version` is now 3. Builds before M3c-1 are unreleased and would refuse a schema-3 backup; V1.1 is unaffected.
+- **Every restricting path raises `syncGen`:** sign-out and lock, revocation, a new deliberate operation (`beginOperation`) and the start of a password reset, after the registry write. Startup raises it again for locked profiles (§8.4, C21b).
+- **"Sync now" retries a profile paused for `update_required`.** Automatic cycles skip it.
+- **Not wired to the screens in M3c-1.** No production code path marks a profile initialized (that is M3c-2), so sync stays disabled for every real profile (AUTH-17 §2). The engine runs only in tests.
+

@@ -16,8 +16,10 @@ export default tseslint.config(
   {
     // Low-level repository steps (insert, patch, restore, enqueue…) are for validated domain operations in
     // src/data only; everything else uses the public Repository API or the domain functions (review F5).
+    // src/sync (M3c) is the other validated write path: remote apply and conflict resolution, always inside the
+    // guarded sync commit (M3C_PLAN §5.2, §7, §8.2).
     files: ['src/**/*.{ts,tsx}', 'e2e/**/*.ts'],
-    ignores: ['src/data/**'],
+    ignores: ['src/data/**', 'src/sync/**'],
     rules: {
       'no-restricted-syntax': ['error', { selector: "MemberExpression[property.name='internal']", message: 'repo.internal is restricted to src/data (validated domain operations).' }],
     },

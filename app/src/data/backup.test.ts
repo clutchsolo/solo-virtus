@@ -64,8 +64,8 @@ describe('export (M2-18, M2-22, M2-24, A21)', () => {
   it('round trip: export → restore into an empty profile reproduces every record and photo exactly', async () => {
     const src = await populated();
     const { bytes, manifest } = await exportBackup(src.repo);
-    expect(manifest).toMatchObject({ format: 'solo-virtus-backup', format_version: 1, schema_version: 2, incomplete: false, notice: NOT_ENCRYPTED_NOTICE });
-    expect(manifest.exclusions.map((e) => e.store)).toEqual(['outbox', 'meta', 'restore_snapshots', 'blob_chunks']);
+    expect(manifest).toMatchObject({ format: 'solo-virtus-backup', format_version: 1, schema_version: 3, incomplete: false, notice: NOT_ENCRYPTED_NOTICE });
+    expect(manifest.exclusions.map((e) => e.store)).toEqual(['outbox', 'meta', 'restore_snapshots', 'blob_chunks', 'sync_state', 'server_meta', 'sync_inflight', 'sync_snapshot', 'sync_conflicts', 'sync_deferred', 'sync_failed']);
     expect(new TextDecoder().decode(readZipSafely(bytes).get('README.txt')!)).toContain('NOT encrypted');
     const dst = await freshProfileDb();
     await restore(dst.repo, bytes);

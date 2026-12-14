@@ -42,6 +42,13 @@ export const EXCLUSIONS = [
   { store: 'meta', reason: 'device-specific counters and schema marker' },
   { store: 'restore_snapshots', reason: 'safety copies on this device (would nest backups)' },
   { store: 'blob_chunks', reason: 'storage parts; their content is exported as sources/ files' },
+  { store: 'sync_state', reason: 'device-specific sync position and status' },
+  { store: 'server_meta', reason: 'device-specific server revisions' },
+  { store: 'sync_inflight', reason: 'device-specific changes being uploaded' },
+  { store: 'sync_snapshot', reason: 'device-specific approved upload copy' },
+  { store: 'sync_conflicts', reason: 'device-specific sync conflicts (exported as diagnostics from M3c-3)' },
+  { store: 'sync_deferred', reason: 'device-specific downloaded records waiting for related records' },
+  { store: 'sync_failed', reason: 'device-specific changes the server refused (exported as diagnostics from M3c-3)' },
 ] as const;
 const LOCAL_DATA = ['record_revisions', 'import_ledger', 'import_conflicts', 'legacy_sources'] as const;
 const DATA_TABLES = [...ENTITY_TABLES, ...LOCAL_DATA] as const;

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### M3c plan merged; M3c-1 synchronization engine (AUTH-17, 2026-12-14)
+- **PR #11 merged** as `4bd674c` (tree identical to the reviewed head `1e61039`); V1.1 unchanged.
+- **M3c-1 (not merged, awaiting review):** local schema v3 (seven sync stores, additive); immutable envelopes; push and pull; known/base/applied revisions (AUTH-17: pending edits are never rebased onto a newer server revision); dependency-aware deferral; conflict and failure storage with resolution logic; sync context, `syncGen` and lock-path raises; Web Locks; scheduling and backoff. Not wired to the screens; sync disabled for every real profile.
+- Backups: the manifest's `schema_version` is 3; the sync stores are excluded.
+- Free-tier limits re-verified (fixed 2 GB disk, read-only at 95 %).
+- Report: `M3C1_REPORT.md`.
+
 ### M3c proposal revised (AUTH-16, 2026-12-14)
 - **Owner decisions O-C1…O-C7 approved.**
 - **`M3C_PLAN.md` revised with A40–A46:**

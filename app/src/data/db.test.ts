@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { Dexie } from 'dexie';
 import { describe, expect, it, vi } from 'vitest';
-import { DB_VERSION, SCHEMA_V1, SCHEMA_V2, SvDb, openProfileDb } from './db';
+import { DB_VERSION, SCHEMA_V1, SCHEMA_V3, SvDb, openProfileDb } from './db';
 import { logicalDump } from './dump';
 import { newId } from './ids';
 import { Repository } from './repo';
@@ -11,13 +11,13 @@ import { seed } from './testSupport';
 
 const uniqueName = () => `sv2-p-${newId()}`;
 
-/** Test-only next version: adds a store and records schema 2, exactly as a real upgrade would. */
+/** Test-only next version (4): adds a store and records schema 4, exactly as a real upgrade would. */
 class SvDbNext extends SvDb {
   constructor(name: string, upgrade: (tx: import('dexie').Transaction) => Promise<void> | void = async (tx) => {
-    await tx.table('meta').put({ key: 'schema', value: 3 });
+    await tx.table('meta').put({ key: 'schema', value: 4 });
   }) {
     super(name);
-    this.version(3).stores({ notes_v3: 'id' }).upgrade(upgrade);
+    this.version(4).stores({ notes_v4: 'id' }).upgrade(upgrade);
   }
 }
 
@@ -36,46 +36,46 @@ describe('schema (M2-01)', () => {
     const opened = await openProfileDb(uniqueName());
     if (opened.status !== 'ready') throw new Error(opened.status);
     const db = opened.db;
-    expect(DB_VERSION).toBe(2);
-    expect(db.tables.map((t) => t.name).sort()).toEqual(Object.keys(SCHEMA_V2).sort());
+    expect(DB_VERSION).toBe(3);
+    expect(db.tables.map((t) => t.name).sort()).toEqual(Object.keys(SCHEMA_V3).sort());
     const idx = (t: string) => db.table(t).schema.indexes.map((i) => i.src).sort();
     expect(idx('program_versions')).toEqual(['&[program_id+content_sha256]', 'effective_from', 'program_id']);
     expect(idx('exercises')).toEqual(['&[program_id+key]']);
     expect(idx('outbox')).toEqual(['&op_id', '[table+row_id]']);
-    expect(await db.meta.get('schema')).toEqual({ key: 'schema', value: 2 });
+    expect(await db.meta.get('schema')).toEqual({ key: 'schema', value: 3 });
     expect(await db.meta.get('change_counter')).toEqual({ key: 'change_counter', value: 0 });
     db.close();
   });
 
-  it('an additive upgrade (test-only v2) preserves 100% of v1 rows', async () => {
+  it('an additive upgrade (test-only v4) preserves 100% of current rows', async () => {
     const name = uniqueName();
     const v1 = await seededV1(name);
     const before = await logicalDump(v1);
     v1.close();
-    const opened = await openProfileDb(name, { create: (x) => new SvDbNext(x), supportedVersion: 3 });
+    const opened = await openProfileDb(name, { create: (x) => new SvDbNext(x), supportedVersion: 4 });
     if (opened.status !== 'ready') throw new Error(opened.status);
     const after = await logicalDump(opened.db);
     for (const t of Object.keys(before)) if (t !== 'meta') expect(after[t], t).toBe(before[t]);
-    expect(await opened.db.meta.get('schema')).toEqual({ key: 'schema', value: 3 });
+    expect(await opened.db.meta.get('schema')).toEqual({ key: 'schema', value: 4 });
     opened.db.close();
   });
 
-  it('a failing upgrade leaves the database at v1 with its data intact', async () => {
+  it('a failing upgrade leaves the database at its current version with its data intact', async () => {
     const name = uniqueName();
     const v1 = await seededV1(name);
     const before = await logicalDump(v1);
     v1.close();
     const failing = await openProfileDb(name, {
       create: (x) => new SvDbNext(x, async (tx) => {
-        await tx.table('meta').put({ key: 'schema', value: 3 });
+        await tx.table('meta').put({ key: 'schema', value: 4 });
         throw new Error('simulated crash during upgrade');
       }),
-      supportedVersion: 3,
+      supportedVersion: 4,
     });
     expect(failing.status).toBe('error');
     const again = await openProfileDb(name);
     if (again.status !== 'ready') throw new Error(again.status);
-    expect(again.db.verno).toBe(2);
+    expect(again.db.verno).toBe(3);
     expect(await logicalDump(again.db)).toEqual(before);
     again.db.close();
   });
@@ -93,7 +93,7 @@ class M2aDb extends Dexie {
   }
 }
 
-describe('M2a → M2b upgrade (schema v1 → v2)', () => {
+describe('M2a → current upgrade (schema v1 → v3, through v2)', () => {
   it('preserves every M2a store row for row (programs, versions, sessions, history, outbox) and adds the new stores', async () => {
     const name = uniqueName();
     const profileId = name.slice('sv2-p-'.length);
@@ -117,10 +117,11 @@ describe('M2a → M2b upgrade (schema v1 → v2)', () => {
     if (v2.status !== 'ready') throw new Error(v2.status);
     const after = await logicalDump(v2.db);
     for (const t of Object.keys(SCHEMA_V1)) if (t !== 'meta') expect(after[t], t).toBe(before[t]);
-    expect(await v2.db.meta.get('schema')).toEqual({ key: 'schema', value: 2 });
+    expect(await v2.db.meta.get('schema')).toEqual({ key: 'schema', value: 3 });
     expect(await v2.db.meta.get('change_counter')).toEqual({ key: 'change_counter', value: 7 });
-    for (const t of Object.keys(SCHEMA_V2)) expect(v2.db.tables.map((x) => x.name)).toContain(t);
+    for (const t of Object.keys(SCHEMA_V3)) expect(v2.db.tables.map((x) => x.name)).toContain(t);
     expect(await v2.db.sets.count()).toBe(0);
+    expect(await v2.db.sync_state.count()).toBe(0); // v3 stores start empty: sync stays disabled
     // The upgraded database keeps working through the repository.
     const repo = new Repository(v2.db, profileId);
     expect(await repo.update('programs', 'p1', 2, { name: 'Renamed after upgrade' } as never, 'test')).toMatchObject({ revision: 3 });
@@ -140,15 +141,15 @@ describe('database compatibility (A23, M2-31)', () => {
     const name = uniqueName();
     const v1 = await seededV1(name);
     v1.close();
-    const v2 = await openProfileDb(name, { create: (x) => new SvDbNext(x), supportedVersion: 3 });
+    const v2 = await openProfileDb(name, { create: (x) => new SvDbNext(x), supportedVersion: 4 });
     if (v2.status !== 'ready') throw new Error(v2.status);
     const before = await logicalDump(v2.db);
     v2.db.close();
 
-    const old = await openProfileDb(name); // this app supports up to v2
-    expect(old).toMatchObject({ status: 'update-required', supported: 2 });
+    const old = await openProfileDb(name); // this app supports up to v3
+    expect(old).toMatchObject({ status: 'update-required', supported: 3 });
 
-    const check = await openProfileDb(name, { create: (x) => new SvDbNext(x), supportedVersion: 3 });
+    const check = await openProfileDb(name, { create: (x) => new SvDbNext(x), supportedVersion: 4 });
     if (check.status !== 'ready') throw new Error(check.status);
     expect(await logicalDump(check.db)).toEqual(before);
     check.db.close();
@@ -164,12 +165,12 @@ describe('database compatibility (A23, M2-31)', () => {
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
     });
-    const r = await openProfileDb(name, { create: (x) => new SvDbNext(x), supportedVersion: 3 });
+    const r = await openProfileDb(name, { create: (x) => new SvDbNext(x), supportedVersion: 4 });
     expect(r.status).toBe('blocked');
     // IndexedDB cannot cancel a blocked upgrade request: it completes once the stale tab closes.
     stale.close();
     await new Promise((resolve) => setTimeout(resolve, 50));
-    const upgraded = await openProfileDb(name, { create: (x) => new SvDbNext(x), supportedVersion: 3 });
+    const upgraded = await openProfileDb(name, { create: (x) => new SvDbNext(x), supportedVersion: 4 });
     if (upgraded.status !== 'ready') throw new Error(upgraded.status);
     expect((await upgraded.db.programs.toArray()).length).toBe(1); // data intact, nothing reset
     expect((await upgraded.db.sessions.toArray()).length).toBe(1);
@@ -182,7 +183,7 @@ describe('database compatibility (A23, M2-31)', () => {
     const onClosedByOtherTab = vi.fn();
     const mine = await openProfileDb(name, { onClosedByOtherTab });
     if (mine.status !== 'ready') throw new Error(mine.status);
-    const other = await openProfileDb(name, { create: (x) => new SvDbNext(x), supportedVersion: 3 });
+    const other = await openProfileDb(name, { create: (x) => new SvDbNext(x), supportedVersion: 4 });
     expect(other.status).toBe('ready');
     expect(onClosedByOtherTab).toHaveBeenCalledOnce();
     expect(mine.db.isOpen()).toBe(false);
@@ -193,7 +194,7 @@ describe('database compatibility (A23, M2-31)', () => {
     const name = uniqueName();
     const v1 = await seededV1(name);
     v1.close();
-    const v2 = await openProfileDb(name, { create: (x) => new SvDbNext(x), supportedVersion: 3 });
+    const v2 = await openProfileDb(name, { create: (x) => new SvDbNext(x), supportedVersion: 4 });
     if (v2.status === 'ready') v2.db.close();
     await openProfileDb(name);
     expect(await Dexie.exists(name)).toBe(true);
@@ -276,7 +277,7 @@ describe('open errors are controlled (F6)', () => {
       req.onsuccess = () => resolve(req.result);
     });
     let mine: SvDbNext | undefined;
-    const r = await openProfileDb(name, { create: (x) => (mine = new SvDbNext(x)), supportedVersion: 3 });
+    const r = await openProfileDb(name, { create: (x) => (mine = new SvDbNext(x)), supportedVersion: 4 });
     expect(r.status).toBe('blocked');
     expect(mine!.isOpen()).toBe(false);
     stale.close();

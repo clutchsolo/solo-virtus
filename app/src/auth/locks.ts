@@ -1,6 +1,13 @@
 import { authEpochOf, recoveryMarkerOf, registryStep, updateProfiles, type Authorization, type DeviceMap, type LockReason, type ProfileEntry, type RecoveryMarker, type RegistryOptions, type ServerSignOut } from '../data/profiles';
 
+import { raiseBoundSyncGens } from '../sync/context';
+
 // Durable local locks and locally persisted authorization (A35, A36), as atomic registry steps.
+//
+// M3c (A45, M3C_PLAN §8.4): every path that restricts access — a lock, a revocation, a new deliberate operation, a
+// password reset starting — then raises the sync generation of the affected profiles, so a sync commit that already
+// passed its checks cannot land afterwards. The raise comes after the registry write (the lock always wins first);
+// a browser closed in between is repaired at startup.
 //
 // Every change is announced to the other tabs of this browser (BroadcastChannel `sv2-lock`, with the `storage`
 // event as a fallback). A tab that hears it re-reads the registry; nothing in the message itself is trusted.
@@ -78,10 +85,12 @@ const check = (guard: Guard | undefined, device: DeviceMap) => {
 
 /** Start a deliberate operation: raise the generation (atomically, across tabs) and return the new one. */
 export async function beginOperation(opts: RegistryOptions = {}): Promise<number> {
-  return registryStep((_all, device) => {
+  const epochOut = await registryStep((_all, device) => {
     const epoch = authEpochOf(device) + 1;
     return { put: [{ key: 'authEpoch', value: epoch }], result: epoch };
   }, opts);
+  await raiseBoundSyncGens(opts);
+  return epochOut;
 }
 
 export async function currentEpoch(opts: RegistryOptions = {}): Promise<number> {
@@ -101,6 +110,7 @@ export async function lockProfilesOf(userId: string, reason: LockReason, session
         .map((e) => ({ ...e, lock: { reason, lockedAt: at, lockedSessionId: sessionId, serverSignOut: 'not_applicable' as ServerSignOut } })),
     opts,
   );
+  await raiseBoundSyncGens(opts, (e) => e.boundUserId === userId);
   announce('locked');
   return changed.map((e) => e.profileId);
 }
@@ -136,6 +146,7 @@ export async function revokeAuthorizationOf(userId: string, reason: 'not_authori
       }));
     return { profiles, result: true };
   }, opts);
+  if (applied) await raiseBoundSyncGens(opts, (e) => e.boundUserId === userId);
   announce('locked');
   return applied;
 }
@@ -216,6 +227,7 @@ export async function startRecovery(nonce: string, priorSessionId: string | null
     const next = authEpochOf(device) + 1;
     return { put: [{ key: 'authEpoch', value: next }, { key: 'recovery', value: marker }], result: next };
   }, opts);
+  await raiseBoundSyncGens(opts);
   announce('recovery');
   return epoch;
 }
