@@ -468,7 +468,12 @@ ChatGPT reviewed `M3B_PLAN.md` from PR #9. The M3b architecture, development env
   - **F21:** recovery isolation;
   - **F22:** definitive session loss and `update_required`.
 - **Response:** `M3B_REVIEW_F19_F22.md` covers reproduction (19 of 27 new tests failed on `40a6ce3`), corrections, invariants and limitations.
-- **Required next:** hosted D2, D3, D5 and iPhone P1–P5 repeated on the corrected code, then independent re-review and explicit owner authorization. No merge, no M3c.
+- **Repeated on the corrected code:** hosted D2, D3 and D5 passed (owner-reported, 2026-12-13). D4 is not affected.
+- **Owner decision (2026-12-13):** the full physical iPhone retest is **deferred to M3d**, subject to the independent review of the corrected implementation.
+  - P1–P5 passed on `40a6ce3` and were not repeated after F19–F22.
+  - The corrected build is not described as having passed physical iPhone acceptance.
+  - M3d must include all five checks, with particular attention to password recovery (P2), offline sign-out (P4) and account isolation (P5); recorded in `M3_PROPOSAL.md` M3d acceptance.
+- **Required next:** independent re-review and explicit owner authorization. No merge, no M3c.
 
 ## Open clarifications
 

@@ -149,10 +149,14 @@ A real-browser test was added too: `e2e/account.spec.ts`, "F19/F20: a sign-in wh
 ## 6. Tests and repeated acceptance
 
 - **Unit:** 327 passed (22 files), including the 27 F19–F22 tests and 2 session-loss watcher tests.
-- **Browser:** 75 passed, including 14 account tests and the new two-tab F19/F20 test.
+- **Browser:** 74 passed (17 skipped by design), including 14 account tests and the new two-tab F19/F20 test.
 - **Changed browser test:** B18 now also asserts that, at startup, the restored signed-out session is removed again and ended on the server (F20).
 - **Hosted and physical tests affected:**
   - The pinned client changes the **real requests** for sign-in checks, sign-out (`/logout` with the session's own token), authorization checks, device registration and the password change (in-memory `setSession`, then `PUT /user`). Only the mock server exercises them automatically. **D2, D3 and D5 must be repeated** on the development project.
   - D4 (database deletion) is not affected.
-  - **iPhone P1–P5** run the same changed paths in Safari. They are repeated after the hosted tests.
-  - Results go in `M3B_HOSTED_LOG.md` §7b.
+  - **Repeated, all passed (owner-reported; the owner confirmed every expected result), 2026-12-13:** D2, D3, D5 (`M3B_HOSTED_LOG.md` §7b).
+  - **iPhone P1–P5 passed on `40a6ce3` and were not repeated after these corrections.** The owner approved deferring the physical retest to M3d (2026-12-13), subject to the independent review. All five must be repeated in M3d, with particular attention to:
+    - password recovery (P2);
+    - offline sign-out (P4);
+    - account isolation (P5).
+  - The corrected build has **not** passed physical iPhone acceptance.

@@ -10,7 +10,7 @@
 - **Session loss:** a session the sign-in library drops by itself (a refresh rejected for good) locks that account's profiles; `update_required` is explicit and never locks or unlocks.
 - **Startup:** a sign-out interrupted by closing the browser is finished.
 - **Tests:** 27 concurrency tests (19 reproduced the findings before the fix), a watcher test and a two-tab browser test.
-- **Owner tests:** hosted D2, D3, D5 and iPhone P1–P5 to be repeated.
+- **Owner tests:** hosted D2, D3, D5 repeated and passed. iPhone P1–P5 passed on `40a6ce3` only; they are deferred to M3d (owner approval) and were not repeated on the corrected build.
 
 ### M3b implementation (in progress, branch `feat/v1.2-m3b-auth`, AUTH-14)
 - **Hosted development project** set up and verified: migrations 1–6, permissions, configuration, Security Advisor review, and schema parity with CI (`M3B_HOSTED_LOG.md`).

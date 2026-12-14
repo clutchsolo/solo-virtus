@@ -172,13 +172,11 @@ Phone server log: 107 requests, all from the iPhone's address, all successful.
 - iPhone: test site data deleted, test CA removed (no longer in Certificate Trust Settings).
 - Computer: firewall test rules removed (the two broad Node.js rules stay off); nothing listening on 8080/8443; test folder deleted; back on the usual Wi-Fi.
 
-## 7b. Repeated after the F19–F22 corrections (pending)
+## 7b. Repeated after the F19–F22 corrections
 
-The review corrections change the real requests for sign-out, checks, registration and the password change (`M3B_REVIEW_F19_F22.md` §6). To repeat on the corrected code:
-- D2, D3 and D5 on the development project;
-- iPhone P1–P5.
+The review corrections change the real requests for sign-out, checks, registration and the password change (`M3B_REVIEW_F19_F22.md` §6). Repeated on the corrected code: D2, D3 and D5 on the development project. D4 (database only) is not affected.
 
-D4 (database only) is not affected.
+**iPhone P1–P5 were NOT repeated after F19–F22.** They passed on `40a6ce3` only (§7a). On 2026-12-13 the owner approved deferring the physical retest to **M3d**, subject to the independent review of the corrected implementation. The corrected build has **not** passed physical iPhone acceptance.
 
 Setup: a development-configured build of `7eecd32` served at `http://127.0.0.1:4173` (allow-listed). That is a new browser origin, so the local registry starts empty. Owner's desktop Edge.
 
@@ -203,10 +201,10 @@ Setup: a development-configured build of `7eecd32` served at `http://127.0.0.1:4
 4. new password set: "Password changed…" (the real `PUT /user` now goes through the pinned client); the same link again: "This link has expired";
 5. sign-in with the new password works, and A's profile stays locked ("Another account is signed in"); sign-out, then A signs in: profile opens, "Allowed".
 
-**Still to repeat:** iPhone P1–P5.
+**Not repeated:** iPhone P1–P5, deferred to M3d (owner approval, 2026-12-13; see above).
 
 ## 7. Remaining
 
-- Section 7b: D2, D3 and D5 repeated and passed; iPhone P1–P5 still to repeat.
+- Section 7b: D2, D3 and D5 repeated and passed. iPhone P1–P5 are deferred to M3d, where all five must be repeated on the corrected code, with particular attention to P2 (password recovery), P4 (offline sign-out) and P5 (account isolation).
 - Synthetic A and B and the owner's account stay for M3c; Synthetic C stays not allow-listed; Synthetic D is deleted.
 - At the end of M3: pause or delete the development project (§1.8).

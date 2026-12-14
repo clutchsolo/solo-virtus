@@ -1,6 +1,6 @@
 # Handoff
 
-_Last updated: 2026-12-13 by Claude Code. **M1** `64011cd`. **M2a** `68f2ffb`. **M2b** `eb9b233`. **M3a merged** `42745ec` (AUTH-13). **M3b plan** merged via PR #9 (`2fde3df`, AUTH-14). **M3b implementation in progress** on `feat/v1.2-m3b-auth` (draft PR #10): hosted development project set up and verified; authentication core, screens and automated tests done; hosted tests D1–D5 and iPhone P1–P5 passed (owner-reported) on `40a6ce3`. **Independent review (2026-12-13) withheld merge pending F19–F22: corrected** (`M3B_REVIEW_F19_F22.md`); **hosted D2, D3, D5 and iPhone P1–P5 to be repeated** on the corrected code. **Not merged; nothing deployed.**_
+_Last updated: 2026-12-13 by Claude Code. **M1** `64011cd`. **M2a** `68f2ffb`. **M2b** `eb9b233`. **M3a merged** `42745ec` (AUTH-13). **M3b plan** merged via PR #9 (`2fde3df`, AUTH-14). **M3b implementation in progress** on `feat/v1.2-m3b-auth` (draft PR #10): hosted development project set up and verified; authentication core, screens and automated tests done; hosted tests D1–D5 and iPhone P1–P5 passed (owner-reported) on `40a6ce3`. **Independent review (2026-12-13) withheld merge pending F19–F22: corrected** (`M3B_REVIEW_F19_F22.md`); hosted D2, D3, D5 **repeated and passed** on the corrected code. **iPhone P1–P5 passed on `40a6ce3` only; not repeated, deferred to M3d** (owner approval 2026-12-13). **Not merged; nothing deployed.**_
 ## Current state
 
 | Item | State |
@@ -72,11 +72,11 @@ _Last updated: 2026-12-13 by Claude Code. **M1** `64011cd`. **M2a** `68f2ffb`. *
   - the session-loss watcher;
   - explicit `update_required`;
   - an interrupted sign-out is finished at startup.
-- **Tests:** 327 unit, 75 browser (14 account, including a real two-tab test). Lint, typecheck, build, size (75.0 KB), privacy, audit 0 and key scans all pass.
+- **Tests:** 327 unit, 74 browser (14 account, including a real two-tab test). Lint, typecheck, build, size (75.0 KB), privacy, audit 0 and key scans all pass.
 
 **Next:**
 1. ~~Repeat hosted D2, D3, D5~~ **passed again, 2026-12-13** (owner-reported; `M3B_HOSTED_LOG.md` §7b).
-2. **Repeat iPhone P1–P5** (phone helper again, PH-1/PH-2 in place).
+2. **iPhone P1–P5: deferred to M3d** (owner approval 2026-12-13, subject to independent review). They passed on `40a6ce3` and were not repeated after F19–F22; the corrected build has not passed physical iPhone acceptance. M3d must repeat all five, especially P2 (recovery), P4 (offline sign-out) and P5 (account isolation).
 3. Then update the PR for the independent re-review. **No merge without explicit authorization**; M3c is not started and not authorized.
 4. At the end of M3: pause or delete the development project.
 
