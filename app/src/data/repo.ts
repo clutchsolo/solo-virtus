@@ -47,6 +47,9 @@ export const PARENTS: Partial<Record<EntityTableName, { field: string; table: En
 export type Provenance = { source: BaseRow['source']; source_ref?: string | null };
 /** Test hook: called at each logical step inside a transaction; throwing aborts the whole write. */
 export type StepHook = (step: string) => void;
+/** Checked before every write transaction (M3b, A35): throws when the profile has been locked meanwhile. The
+ *  registry is a separate database, so a write that already started finishes; every later write is refused. */
+export type WriteGuard = () => Promise<void>;
 type Fields<T> = Omit<T, keyof BaseRow>;
 
 const validName = (v: unknown) => typeof v === 'string' && v.trim().length > 0 && v.length <= 120;
@@ -57,7 +60,7 @@ export class Repository {
   constructor(
     readonly db: SvDb,
     readonly profileId: string,
-    opts: { now?: () => Date; onStep?: StepHook } = {},
+    opts: { now?: () => Date; onStep?: StepHook; guard?: WriteGuard } = {},
   ) {
     // A repository can only write the database that belongs to its profile.
     if (db.name !== `sv2-p-${profileId}`) throw new ProfileMismatchError(db.name, profileId);
@@ -106,7 +109,7 @@ export class Repository {
 export class InternalOps {
   constructor(
     private readonly repo: Repository,
-    private readonly opts: { now?: () => Date; onStep?: StepHook },
+    private readonly opts: { now?: () => Date; onStep?: StepHook; guard?: WriteGuard },
   ) {}
 
   now = () => (this.opts.now?.() ?? new Date()).toISOString();
@@ -114,6 +117,7 @@ export class InternalOps {
 
   /** One read-write transaction over every entity and bookkeeping table. */
   async write<T>(fn: (tx: Transaction) => Promise<T>): Promise<T> {
+    await this.opts.guard?.();
     try {
       return await this.repo.db.transaction('rw', this.repo.db.tables, fn);
     } catch (e) {

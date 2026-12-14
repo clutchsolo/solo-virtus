@@ -1,5 +1,10 @@
-import { openProfileDb } from '../../data/db';
-import { REGISTRY_DB, ensureDefaultProfile, listProfiles, unlistedProfileDatabases } from '../../data/profiles';
+import { closedMessage, type Access, type Closed } from '../../auth/access';
+import { browserDeps } from '../../auth/deps';
+import { onLockChange } from '../../auth/locks';
+import { hasCapturedRecovery } from '../../auth/recoveryUrl';
+import { accessFor, recoveryPending } from '../../auth/service';
+import { ENTITY_TABLES, openProfileDb, type SvDb } from '../../data/db';
+import { REGISTRY_DB, ensureDefaultProfile, getProfile, listProfiles, unlistedProfileDatabases, type ProfileEntry } from '../../data/profiles';
 import { Repository } from '../../data/repo';
 
 // Shared access for the Settings → Data screen (lazy chunk). One repository per page, opened on first use:
@@ -11,7 +16,65 @@ export const OPEN_ERRORS: Record<string, string> = {
   closed: 'SOLO Virtus was updated in another tab. Reload this page to continue.',
 };
 
+/** The profile is locked or otherwise closed for this browser session (A35–A37). Its records are untouched. */
+export class ProfileLockedError extends Error {
+  override name = 'ProfileLockedError';
+  constructor(
+    readonly closed: Closed,
+    readonly entry: ProfileEntry,
+  ) {
+    super(closedMessage(closed, entry));
+  }
+}
+
+async function assertOpen(profileId: string): Promise<ProfileEntry> {
+  const entry = await getProfile(profileId);
+  if (!entry) throw new Error('This profile no longer exists.');
+  const access = await accessFor(browserDeps(), entry);
+  if (!access.open) throw new ProfileLockedError(access, entry);
+  return entry;
+}
+
 let current: Promise<Repository> | null = null;
+let openDb: SvDb | null = null;
+let stopWatching: (() => void) | null = null;
+
+/** Close the open profile when it becomes locked in this or another tab (A35): the screen shows the lock, and
+ *  the repository refuses further writes. */
+function watchLocks(profileId: string) {
+  stopWatching?.();
+  stopWatching = onLockChange(() => {
+    void assertOpen(profileId).catch(() => closeProfile());
+  });
+}
+/** Close the open profile now (A35 step 1: before the SDK is called on sign-out). Records are untouched. */
+export function closeProfile() {
+  if (!current && !openDb) return;
+  openDb?.close();
+  openDb = null;
+  current = null;
+  stopWatching?.();
+  stopWatching = null;
+  closedListeners.forEach((fn) => fn());
+}
+
+/** The default (oldest) profile and whether it may open now. Read-only: viewing never creates the registry, a
+ *  profile or its database. With no profile yet there is nothing to lock (an unbound profile opens). */
+export async function defaultProfileAccess(): Promise<{ entry: ProfileEntry | null; access: Access }> {
+  const exists = (await indexedDB.databases?.())?.some((d) => d.name === REGISTRY_DB) ?? true;
+  const entry = exists ? ([...(await listProfiles())].sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0] ?? null) : null;
+  const pending = exists ? await recoveryPending(browserDeps()) : hasCapturedRecovery();
+  if (!entry) return { entry: null, access: pending ? { open: false, reason: 'recovery_pending' } : { open: true } };
+  return { entry, access: await accessFor(browserDeps(), entry) };
+}
+
+/** Record counts of the default profile, for the binding confirmation (only when it is open). */
+export async function recordCounts(): Promise<{ total: number }> {
+  const repo = await getRepo();
+  const counts = await Promise.all(ENTITY_TABLES.map((t) => repo.db.table(t).count()));
+  return { total: counts.reduce((a, b) => a + b, 0) };
+}
+
 const closedListeners = new Set<() => void>();
 export function onClosedByOtherTab(fn: () => void): () => void {
   closedListeners.add(fn);
@@ -22,14 +85,18 @@ export function onClosedByOtherTab(fn: () => void): () => void {
 
 export function getRepo(): Promise<Repository> {
   current ??= (async () => {
-    const profile = await ensureDefaultProfile();
+    const profile = await assertOpen((await ensureDefaultProfile()).profileId);
     const r = await openProfileDb(profile.dbName, {
       onClosedByOtherTab: () => {
         current = null;
         closedListeners.forEach((fn) => fn());
       },
     });
-    if (r.status === 'ready') return new Repository(r.db, profile.profileId);
+    if (r.status === 'ready') {
+      openDb = r.db;
+      watchLocks(profile.profileId);
+      return new Repository(r.db, profile.profileId, { guard: async () => void (await assertOpen(profile.profileId)) });
+    }
     current = null;
     throw new Error(r.status === 'error' ? `Could not open local data: ${String((r.error as Error)?.message ?? r.error)}` : OPEN_ERRORS[r.status]);
   })();

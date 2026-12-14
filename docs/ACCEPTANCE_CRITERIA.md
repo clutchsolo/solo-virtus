@@ -187,18 +187,21 @@ All run in a disposable Supabase stack inside GitHub Actions, with synthetic dat
 
 ## M3b — authentication, authorization and account binding (AUTH-14)
 
-Planned in `M3B_PLAN.md` §5. Synthetic accounts only; no upload. **Status:** authorized, not implemented.
+Planned in `M3B_PLAN.md` §5. Synthetic accounts only; no upload. **Status:** implemented on `feat/v1.2-m3b-auth` (PR #10); every item below passed on `40a6ce3`, 2026-12-11. The independent review (2026-12-13) found F19–F22; they are corrected and the hosted and phone items are being repeated. **Not merged.** iPhone P1–P5 are deferred to M3d.
 
-- [ ] Automated B1–B24, including:
+- [x] Automated B1–B24, including:
   - durable local lock: offline and failed SDK sign-out, stale session restoration, tabs, subsequent sign-in (A35);
   - authorization persistence and recheck classification (A36);
   - recovery isolation and failure links, URL cleaning, no secrets logged (A37).
-- [ ] Database S1 (A39: user deletion with cascades and tombstone protection) and S2 (A38: schema fingerprint).
-- [ ] Development project D1–D5:
+- [x] Database S1 (A39: user deletion with cascades and tombstone protection) and S2 (A38: schema fingerprint).
+- [x] Development project D1–D5:
   - transaction probe, ordered migrations, checksums and parity (A38);
   - Security Advisor findings reviewed individually;
   - revocation;
   - synthetic account deletion (A39);
   - hosted recovery cases.
-- [ ] iPhone Safari P1–P5, after PH-1/PH-2.
-- [ ] CSP (build strict; dev only what Vite needs), no privileged credentials in `dist/`, regression, privacy and secret scans, dependency audit, CI, production V1.1 check.
+- [x] iPhone Safari P1–P5, after PH-1/PH-2 (owner-reported), **on `40a6ce3`**.
+- [x] CSP (build strict; dev only what Vite needs), no privileged credentials in `dist/`, regression, privacy and secret scans, dependency audit (0 vulnerabilities), CI, production V1.1 check (live `index.html` identical to `bca168e`).
+- [x] F19–F22 (independent review): deterministic concurrency tests for identity, ordering, recovery isolation and session loss (`concurrency.test.ts`, 27), the session-loss watcher, and a two-tab browser test.
+- [x] Repeated after F19–F22: hosted D2, D3, D5 (passed 2026-12-13, owner-reported).
+- [ ] Repeated after F19–F22: iPhone P1–P5. **Deferred to M3d** (owner approval 2026-12-13, subject to independent review). Not repeated in M3b; the corrected build has not passed physical iPhone acceptance.

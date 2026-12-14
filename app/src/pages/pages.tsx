@@ -6,6 +6,7 @@ import { Card, Eyebrow, PageTitle, Unavailable, type PlannedItem } from '../ui/p
 
 // Loaded on demand: the local database and validation code stay out of the initial bundle.
 const DataSettings = lazy(() => import('./settings/DataSettings'));
+const AccountSettings = lazy(() => import('./account/AccountSettings'));
 
 // M1 placeholder content. Milestones from docs/ROADMAP.md; features from docs/PAGE_SPECIFICATIONS.md.
 
@@ -78,8 +79,7 @@ const content: Record<Exclude<PageId, 'today'>, PageContent> = {
     title: 'Settings',
     intro: 'Account, sync, units, appearance and data.',
     items: [
-      { label: 'Account and sync', milestone: 'M3' },
-
+      { label: 'Sync between devices', milestone: 'M3' },
       { label: 'Units, appearance and dashboard', milestone: 'M6' },
     ],
   },
@@ -133,6 +133,7 @@ export function Page({ id }: { id: PageId }) {
     return (
       <PlaceholderPage page={content.settings}>
         <Suspense fallback={<p className="text-sm text-stone">Loading data tools…</p>}>
+          <AccountSettings />
           <DataSettings />
         </Suspense>
       </PlaceholderPage>

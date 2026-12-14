@@ -362,7 +362,11 @@ Row-size figures are estimates **[UNVERIFIED]**; M3a measures real sizes on the 
   - a delete on one device stays deleted on the other;
   - restore on one device propagates as previewed;
   - sign-out locks the data;
-  - password reset reaches the inbox.
+  - password reset reaches the inbox;
+  - **M3b P1–P5 repeated on the M3b code as merged** (deferred from M3b after the F19–F22 corrections, owner approval 2026-12-13). All five, with particular attention to:
+    - P2, password recovery in Safari;
+    - P4, offline sign-out;
+    - P5, account isolation.
 - **Rollback:** sign out and erase the test profiles; delete the development project if wanted.
 - **Owner decisions:** whether to proceed to the D13 gate.
 

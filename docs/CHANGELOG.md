@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+### M3b review corrections F19–F22 (independent review, 2026-12-13)
+- **Identity:** every authorization check, device registration, sign-out and password change now uses a client pinned to one exact session, never whatever session is stored when the request is sent.
+- **Ordering:** every deliberate operation raises an operation generation shared by all tabs. Unlocking, linking, recording "allowed" and confirming a reset commit only if nothing newer started and the same session is still stored, re-checked in the same registry transaction.
+- **Sessions:** a flow removes only its own session; an older sign-out or a failed sign-in no longer removes a newer session.
+- **Recovery:** the reset marker records which reset and which session; a new password is set only with that session; interrupted or replaced resets fail closed.
+- **Session loss:** a session the sign-in library drops by itself (a refresh rejected for good) locks that account's profiles; `update_required` is explicit and never locks or unlocks.
+- **Startup:** a sign-out interrupted by closing the browser is finished.
+- **Tests:** 27 concurrency tests (19 reproduced the findings before the fix), a watcher test and a two-tab browser test.
+- **Owner tests:** hosted D2, D3, D5 repeated and passed. iPhone P1–P5 passed on `40a6ce3` only; they are deferred to M3d (owner approval) and were not repeated on the corrected build.
+
+### M3b implementation (in progress, branch `feat/v1.2-m3b-auth`, AUTH-14)
+- **Hosted development project** set up and verified: migrations 1–6, permissions, configuration, Security Advisor review, and schema parity with CI (`M3B_HOSTED_LOG.md`).
+- **Migration 5** pins the search path on the three constant functions.
+- **Migration 6** makes `private.is_trimmed` ASCII-only, after a copy-paste altered U+00A0 on the hosted copy (A38 finding).
+- **CI guards:** ASCII-only migration code; trim parity with JavaScript; fingerprints ignore CRLF; S1 deletion tests.
+- **Authentication:**
+  - registry v2;
+  - durable local lock (A35), persisted and rechecked authorization (A36), isolated password recovery (A37);
+  - explicit typed-name binding with no upload;
+  - write guard; cross-tab lock.
+- **Screens:** sign-in, password reset, Settings → Account, locked profile.
+- **Security policy:** CSP for dev and builds.
+- **Phone helper:** PH-1, PH-2, PH-4.
+- **Tests:** 298 unit, 73 browser (13 account tests on a mock-configured build).
+- **Owner-assisted:** hosted tests D2–D5 and iPhone P1–P5 passed (owner-reported). A failed reset link no longer clears the current session. A hosted finding: GoTrue refuses local-network IP return addresses.
+
 ### M3b authorized with refinements A35–A39 (AUTH-14)
 - OB-1…OB-7 decided: East US, SQL Editor, the owner's email for recovery tests, supabase-js 2.119.2 after verification, PH-1/PH-2 first, local env file entered by the owner.
 - **`M3B_PLAN.md` updated:**

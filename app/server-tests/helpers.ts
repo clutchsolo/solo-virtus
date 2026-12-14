@@ -49,6 +49,16 @@ export async function makeAccount(label: string, { allowed = true } = {}): Promi
   return { id, email, token: access_token };
 }
 
+/** Delete an auth user through the local admin API (hard delete, so foreign-key cascades and triggers run). */
+export async function deleteAuthUser(id: string): Promise<{ status: number; text: string }> {
+  const r = await fetch(`${API_URL()}/auth/v1/admin/users/${id}`, {
+    method: 'DELETE',
+    headers: { apikey: SERVICE(), Authorization: `Bearer ${SERVICE()}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ should_soft_delete: false }),
+  });
+  return { status: r.status, text: await r.text() };
+}
+
 export type Http = { status: number; body: unknown };
 /** A Data API call as an account (or anonymously with `null`). */
 export async function api(who: Account | null, method: string, path: string, body?: unknown, extra: Record<string, string> = {}): Promise<Http> {
