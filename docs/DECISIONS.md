@@ -522,6 +522,47 @@ ChatGPT independently reviewed the corrected authentication service, the pinned 
 - Garmin;
 - paid services.
 
+## AUTH-16: M3c proposal review, owner decisions O-C1…O-C7, refinements A40–A46 (owner + ChatGPT, 2026-12-14)
+
+ChatGPT reviewed `M3C_PLAN.md` at PR #11 (`ba48b8c`). **The M3c architecture and three-stage approach are accepted**, subject to the decisions and refinements below.
+
+**Owner decisions (all approved):**
+
+| ID | Decision |
+|---|---|
+| O-C1 | Automatic sync every 5 min while visible, after local changes (5 s debounce), on startup and reconnection; manual sync available |
+| O-C2 | No automatic per-field conflict resolution in M3c; identical-content reconciliation permitted |
+| O-C3 | Optional "Upload now, then sign out"; normal sign-out stays immediate and available |
+| O-C4 | Sync disabled where reliable Web Locks coordination is unavailable; local functionality kept |
+| O-C5 | Typed profile-name confirmation for the initial upload |
+| O-C6 | Unresolved deferred records shown after three completed rounds; persisted immediately, never silently expired |
+| O-C7 | Conflicts and failed changes in backup exports as versioned, read-only diagnostics; never restored or replayed automatically |
+
+**Refinements** (addressed in `M3C_PLAN.md`; reconciliation in its §19):
+
+| ID | Refinement |
+|---|---|
+| A40 | Immutable approved initial-upload snapshot: exact payloads (or immutable revision references), a consistent approval-time snapshot and outbox boundary, stale preview refreshed and re-confirmed, post-approval edits stay pending |
+| A41 | Separate known (compare-and-set) and locally applied server revisions; acknowledgements never make a pull skip server-merged content; deferred rows kept until applied, superseded or resolved |
+| A42 | Conflict resolution safety: original envelope, server version and later edits kept; fresh preview with expected local/server revisions, invalidated on change; protected records, ordinary tombstones and edit-vs-delete distinguished |
+| A43 | Initialization take-over and approval boundaries: claim-bound; no silent overwrite and no unapproved records; server records, union and conflicts shown; count and canonical digest validated; `stale_initialization` never bypasses consent |
+| A44 | Backup, restore and sync coordination: defined transaction and coordination boundaries; no partial restore uploaded; remote apply invalidates previews; Replace/undo describe cross-device effects; versioned, validated diagnostics section; sync state, credentials, envelopes and diagnostics never restored |
+| A45 | Authentication and sign-out: F19–F22 carried forward; the context is checked before every request and commit; the lock → `syncGen` gap is tested and documented; global sign-out corrected (if revocation fails, other devices may keep syncing beyond the access-token lifetime); a safe retry; "Upload now, then sign out" with cancel and timeout |
+| A46 | End-to-end convergence by content (not counts) with the listed fault cases; request and response bytes, local growth, database storage and durations measured; free-tier limits re-verified before implementation |
+
+**Sequencing:** M3c-1 (core engine), M3c-2 (initialization and reconciliation), M3c-3 (interface and hosted acceptance).
+- Each stage gets its own PR and independent review.
+- Acceptance tests are assigned to stages; no stage claims later features.
+
+**Not authorized:**
+- merging PR #11 or any M3c implementation before the revised proposal is reviewed and explicitly authorized;
+- production;
+- real data, Garmin, cloud photos;
+- V1.2 deployment;
+- paid services.
+
+Physical iPhone acceptance stays deferred to M3d.
+
 ## Open clarifications
 
 | ID | Question | Status |

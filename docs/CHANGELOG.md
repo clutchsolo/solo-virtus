@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### M3c proposal revised (AUTH-16, 2026-12-14)
+- **Owner decisions O-C1…O-C7 approved.**
+- **`M3C_PLAN.md` revised with A40–A46:**
+  - immutable approved snapshot (exact payload copies, outbox boundary, stale preview re-confirmed);
+  - known vs applied server revisions;
+  - conflict resolution with expected revisions;
+  - take-over review and consent boundaries;
+  - transaction and lock boundaries for restore, undo and sync; backup format 2 diagnostics;
+  - context checks at every request and commit; the corrected global sign-out limitation and a safe retry;
+  - convergence by content and resource measurements.
+- **Acceptance:** C1–C52, staged.
+
 ### M3b merged; M3c proposal (AUTH-15, 2026-12-13/14)
 - **M3b merged:** PR #10 at reviewed head `59a2a7c` → `4078e0c`, with an identical tree. V1.1 is unchanged.
 - **iPhone P1–P5:** passed on `40a6ce3`; the physical retest of the corrected build is deferred to M3d.

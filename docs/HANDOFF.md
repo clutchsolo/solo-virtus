@@ -1,6 +1,6 @@
 # Handoff
 
-_Last updated: 2026-12-14 by Claude Code. **M1** `64011cd`. **M2a** `68f2ffb`. **M2b** `eb9b233`. **M3a** `42745ec` (AUTH-13). **M3b merged `4078e0c`** (PR #10 at reviewed head `59a2a7c`, AUTH-15; review corrections F19–F22). iPhone P1–P5 passed on `40a6ce3` only; the physical retest is **deferred to M3d**. **M3c proposal** `M3C_PLAN.md` on `docs/m3c-plan`, awaiting independent review; **M3c implementation not authorized.** Nothing of V1.2 is deployed._
+_Last updated: 2026-12-14 by Claude Code. **M1** `64011cd`. **M2a** `68f2ffb`. **M2b** `eb9b233`. **M3a** `42745ec` (AUTH-13). **M3b merged `4078e0c`** (PR #10 at reviewed head `59a2a7c`, AUTH-15; review corrections F19–F22). iPhone P1–P5 passed on `40a6ce3` only; the physical retest is **deferred to M3d**. **M3c proposal** `M3C_PLAN.md` (PR #11) **revised for AUTH-16** (owner decisions O-C1…O-C7 approved; refinements A40–A46 incorporated), awaiting re-review; **M3c implementation not authorized.** Nothing of V1.2 is deployed._
 ## Current state
 
 | Item | State |
@@ -33,9 +33,16 @@ _Last updated: 2026-12-14 by Claude Code. **M1** `64011cd`. **M2a** `68f2ffb`. *
   - CI (which runs on pull requests and on demand) was started manually on `main` at `4078e0c`: **all 3 jobs passed** (run 49208356392).
 - **iPhone:** P1–P5 passed on `40a6ce3`. The corrected build has **not** had physical acceptance; P1–P5 are repeated in M3d. The phone password-recovery redirect issue must be resolved before production.
 
+**AUTH-16 (2026-12-14):**
+- **Accepted:** the M3c architecture and the three stages.
+- **Approved:** O-C1…O-C7.
+- **Incorporated in `M3C_PLAN.md`** (reconciliation §19): A40–A46.
+  - Acceptance criteria are now C1–C52, each assigned to stage M3c-1, M3c-2 or M3c-3. They are also listed in `ACCEPTANCE_CRITERIA.md`.
+
 **Next:**
-1. Independent review of `M3C_PLAN.md` and owner decisions O-C1…O-C7.
-2. **No M3c implementation until the proposal is explicitly approved.**
+1. Independent re-review of the revised `M3C_PLAN.md` (PR #11).
+2. **No merge of PR #11 and no M3c implementation until explicitly authorized.**
+3. Before M3c-1 starts, re-verify the Supabase free-tier limits (A46).
 
 ## M3b progress (2026-12-11, branch `feat/v1.2-m3b-auth`, draft PR #10)
 

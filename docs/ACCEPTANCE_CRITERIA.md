@@ -187,7 +187,7 @@ All run in a disposable Supabase stack inside GitHub Actions, with synthetic dat
 
 ## M3b — authentication, authorization and account binding (AUTH-14)
 
-Planned in `M3B_PLAN.md` §5. Synthetic accounts only; no upload. **Status:** implemented on `feat/v1.2-m3b-auth` (PR #10); every item below passed on `40a6ce3`, 2026-12-11. The independent review (2026-12-13) found F19–F22; they are corrected and the hosted and phone items are being repeated. **Not merged.** iPhone P1–P5 are deferred to M3d.
+**Merged `4078e0c` (AUTH-15).** Planned in `M3B_PLAN.md` §5. Synthetic accounts only; no upload. **Status:** implemented on `feat/v1.2-m3b-auth` (PR #10); every item below passed on `40a6ce3`, 2026-12-11. The independent review (2026-12-13) found F19–F22; they are corrected and the hosted and phone items are being repeated. **Not merged.** iPhone P1–P5 are deferred to M3d.
 
 - [x] Automated B1–B24, including:
   - durable local lock: offline and failed SDK sign-out, stale session restoration, tabs, subsequent sign-in (A35);
@@ -205,3 +205,24 @@ Planned in `M3B_PLAN.md` §5. Synthetic accounts only; no upload. **Status:** im
 - [x] F19–F22 (independent review): deterministic concurrency tests for identity, ordering, recovery isolation and session loss (`concurrency.test.ts`, 27), the session-loss watcher, and a two-tab browser test.
 - [x] Repeated after F19–F22: hosted D2, D3, D5 (passed 2026-12-13, owner-reported).
 - [ ] Repeated after F19–F22: iPhone P1–P5. **Deferred to M3d** (owner approval 2026-12-13, subject to independent review). Not repeated in M3b; the corrected build has not passed physical iPhone acceptance.
+
+## M3c — synchronization engine (proposal, AUTH-15/AUTH-16)
+
+Planned in `M3C_PLAN.md` §15 (full list C1–C52, each with its stage). **Status:** proposal revised with A40–A46; **not authorized for implementation.** Synthetic accounts and data only. Nothing is ticked before the stage that implements it.
+
+- [ ] **M3c-1 (core engine):** C1–C9, C12–C18, C20, C21, C21b, C22–C24, C26, C29, C41–C44:
+  - convergence by content, not counts (A46);
+  - known vs applied revisions (A41);
+  - conflict safety (A42);
+  - authentication at every request and commit boundary (A45).
+- [ ] **M3c-2 (initialization and reconciliation):** C10, C11, C25, C27, C28, C45–C47, C49, C50, plus the stage-2 parts of C14 and C17:
+  - immutable approved snapshot (A40);
+  - take-over and consent boundaries (A43);
+  - restore/undo during sync (A44);
+  - resource measurements (A46).
+- [ ] **M3c-3 (interface and hosted):** C19, C30–C34, C48, C51; hosted C35–C40, C52:
+  - global sign-out retry and "Upload now, then sign out" (A45);
+  - backup format 2 diagnostics (A44, O-C7).
+- [ ] Free-tier limits re-verified against official Supabase pages before M3c-1 starts (A46).
+- [ ] Regression at every stage: all M1–M3b tests, the V1 suite, bundle budget, privacy and secret scans, dependency audit, CI, production V1.1 check.
+- Not in M3c: iPhone P1–P5 and cross-device physical acceptance (M3d); the phone recovery-redirect issue is resolved before production.
