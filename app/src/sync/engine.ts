@@ -2,7 +2,7 @@ import { ENTITY_TABLES, type BaseRow, type EntityTableName, type InflightRow, ty
 import { classifyStorageError } from '../data/errors';
 import { newId } from '../data/ids';
 import { PARENTS, type Repository } from '../data/repo';
-import { contentHash, envelopeHash, jsonBytes, liveContentHash, PROTECTED_TABLES, toServer } from './content';
+import { contentHash, envelopeHash, jsonBytes, liveContentHash, LOCAL_ONLY_TABLES, PROTECTED_TABLES, toServer } from './content';
 import { GEN_KEY, STATUS_KEY, SyncAbortedError, type ContextGuard, type SyncContext } from './context';
 import { MAX_OPS, MAX_RECORD_BYTES, MAX_REQUEST_BYTES, PROTOCOL, PULL_LIMIT, SyncRpcError, classifySyncError, type ApplyResult, type PulledRow, type PullPage, type SyncServer, type WireOp } from './transport';
 
@@ -176,7 +176,7 @@ export class SyncEngine {
     return this.commit('freeze', async () => {
       const existing = await this.db.sync_inflight.orderBy('order').toArray();
       if (existing.length) return existing;
-      const entries = (await this.db.outbox.orderBy('seq').toArray()).filter((e) => e.profile_id === this.d.repo.profileId);
+      const entries = (await this.db.outbox.orderBy('seq').toArray()).filter((e) => e.profile_id === this.d.repo.profileId && !LOCAL_ONLY_TABLES.has(e.table));
       const byRecord = new Map<string, OutboxRow[]>();
       for (const e of entries) byRecord.set(key(e.table, e.row_id), [...(byRecord.get(key(e.table, e.row_id)) ?? []), e]);
       const out: Omit<InflightRow, 'order'>[] = [];

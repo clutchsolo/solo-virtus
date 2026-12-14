@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { afterAll, describe, expect, it } from 'vitest';
 import 'fake-indexeddb/auto';
 import type { EntityTableName, MealLogRow, SessionRow, SetRow } from '../src/data/db';
-import { ENTITY_TABLES } from '../src/data/db';
+import { SYNCED_TABLES } from '../src/test/serverSchemas';
 import { logicalDump } from '../src/data/dump';
 import { newId } from '../src/data/ids';
 import { freshProfileDb, seed } from '../src/data/testSupport';
@@ -47,11 +47,16 @@ async function dev(who: Account, name: string, first = false): Promise<Dev> {
 const ok = async (d: Dev) => {
   const r = await d.engine().runCycle();
   expect(r.status, JSON.stringify(r)).toBe('ok');
-  return r;
+  return r as Extract<typeof r, { status: 'ok' }>;
 };
+/** Failed and conflicting changes with their reasons (record kinds and server reason codes only). */
+const problems = async (d: Dev) => ({
+  failed: (await d.db.sync_failed.toArray()).map((f) => `${f.table}:${f.envelope.op}:${f.reason}`),
+  conflicts: (await d.db.sync_conflicts.where('status').equals('open').toArray()).map((c) => `${c.table}:${c.envelope?.op ?? 'pull'}:${c.reason}`),
+});
 async function serverRecords(who: Account): Promise<Map<string, { revision: number; deleted: boolean; data: Record<string, unknown> }>> {
   const out = new Map<string, { revision: number; deleted: boolean; data: Record<string, unknown> }>();
-  for (const t of ENTITY_TABLES) {
+  for (const t of SYNCED_TABLES) {
     const r = await admin().query(`select id::text, revision::int, deleted, data from public.${t} where owner_id = $1`, [who.id]);
     for (const x of r.rows as { id: string; revision: number; deleted: boolean; data: Record<string, unknown> }[]) out.set(`${t}/${x.id}`, { revision: x.revision, deleted: x.deleted, data: x.data });
   }
@@ -71,15 +76,15 @@ describe('C5: every M2 write path is accepted by the real server', () => {
     const st = await seed<SetRow>(d.repo, 'sets', rows.set(se.id));
     const m = await seed<MealLogRow>(d.repo, 'meal_logs', rows.meal());
     const pref = await seed(d.repo, 'preferences', { values: { density: 'comfortable' } });
-    let r = await ok(d);
-    expect(r).toMatchObject({ failed: 0, conflicts: 0 });
+    await ok(d);
+    expect(await problems(d)).toEqual({ failed: [], conflicts: [] });
     await d.repo.update('programs', p.id, 1, { name: 'P2' }, 't');
     await d.repo.update('sessions', s.id, 1, { notes: 'n' } as never, 't');
     await d.repo.update('sets', st.id, 1, { done: true }, 't');
     await d.repo.update('meal_logs', m.id, 1, { name: 'M2' }, 't');
     await d.repo.update('preferences', pref.id, 1, { values: { density: 'compact' } } as never, 't');
-    r = await ok(d);
-    expect(r).toMatchObject({ failed: 0, conflicts: 0 });
+    await ok(d);
+    expect(await problems(d)).toEqual({ failed: [], conflicts: [] });
     const del = await d.repo.remove('meal_logs', m.id, 2, 't');
     await ok(d);
     await d.repo.internal.write(async () => {
@@ -90,8 +95,8 @@ describe('C5: every M2 write path is accepted by the real server', () => {
       await d.repo.internal.replace('programs', p.id, 2, { key: 'p1', name: 'Replaced' }, null, 't');
       await d.repo.internal.bump();
     });
-    r = await ok(d);
-    expect(r).toMatchObject({ failed: 0, conflicts: 0 });
+    await ok(d);
+    expect(await problems(d)).toEqual({ failed: [], conflicts: [] });
     expect(await d.db.sync_failed.count()).toBe(0);
     expect(await compare(env(A, [d]))).toEqual([]);
   });
@@ -213,8 +218,9 @@ describe('C29: update_required keeps all data and pending work', () => {
       await admin().query('update private.protocol set current_version = 2, min_supported = 2');
       expect(await d.engine().runCycle()).toMatchObject({ status: 'error', kind: 'update_required' });
       const after = await logicalDump(d.db);
-      for (const t of ['outbox', 'meal_logs', 'sync_inflight', 'record_revisions']) expect(after[t], t).toBe(before[t] ?? after[t]);
+      for (const t of ['outbox', 'meal_logs', 'record_revisions']) expect(after[t], t).toBe(before[t]);
       expect(await d.db.outbox.count()).toBe(1);
+      expect(await d.db.sync_inflight.count()).toBe(1); // frozen before the refused request, kept to be resent
       expect((await d.engine().status()).pausedReason).toBe('update_required');
     } finally {
       await admin().query('update private.protocol set min_supported = 1, current_version = 1');

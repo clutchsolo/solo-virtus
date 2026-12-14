@@ -635,7 +635,9 @@ describe('F22: definitive authorization and session loss', () => {
   });
 });
 
-/** Let pending microtasks and fake-IndexedDB callbacks run. */
-async function tick(n = 4) {
+/** Let pending microtasks and fake-IndexedDB callbacks run until every started operation has reached its hold point.
+ *  (M3c: lock paths and deliberate operations now also raise the sync generation in each bound profile's database,
+ *  which takes a few more IndexedDB round trips before the hold point is reached.) */
+async function tick(n = 60) {
   for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0));
 }

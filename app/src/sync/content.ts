@@ -13,6 +13,9 @@ const BOOKKEEPING = ['revision', 'profile_id', 'owner_id'] as const;
 
 /** Tables whose records are protected training history (server `entity_tables.protected`; §7.3). */
 export const PROTECTED_TABLES: ReadonlySet<EntityTableName> = new Set(['sessions', 'session_exercises', 'sets', 'activities']);
+/** Tables that stay on this device (O3-4: photos are not synced in M3). Their outbox entries are left untouched for a
+ *  later photo-sync stage; the server has no such table. */
+export const LOCAL_ONLY_TABLES: ReadonlySet<EntityTableName> = new Set(['photo_meta']);
 /** Tables whose records can never change or be deleted (immutable / append-only). */
 export const IMMUTABLE_TABLES: ReadonlySet<EntityTableName> = new Set(['program_versions', 'skill_stage_log']);
 

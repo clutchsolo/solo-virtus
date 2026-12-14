@@ -563,6 +563,41 @@ ChatGPT reviewed `M3C_PLAN.md` at PR #11 (`ba48b8c`). **The M3c architecture and
 
 Physical iPhone acceptance stays deferred to M3d.
 
+## AUTH-17: M3c planning approved; M3c-1 authorized (owner + ChatGPT, 2026-12-14)
+
+ChatGPT reviewed the revised `M3C_PLAN.md` at `1e61039`. **Accepted:** A40–A46, O-C1–O-C7 and the three-stage sequence.
+
+- **Merge of PR #11** authorized at the reviewed head, subject to green CI, no unreviewed changes, documentation-only scope, clean scans and V1.1 unchanged. **Merged as `4bd674c` (2026-12-14):**
+  - tree identical to `1e61039`;
+  - CI on main green (run 49210942552);
+  - live `index.html` unchanged (sha256 `03f20bce…`).
+- **M3c-1 authorized** (and only M3c-1):
+  - local schema v3, immutable envelopes, push and pull;
+  - known vs applied revisions, dependency-aware deferral, conflict and failure storage and resolution logic;
+  - authentication context and commit guards, durable `syncGen` and lock recovery, Web Locks;
+  - scheduling and backoff, and all stage-1 acceptance criteria.
+  - Sync stays **disabled** for profiles without completed initialization or explicit upload consent; synthetic fixtures only.
+- **Implementation safeguards (§3):**
+  - A newer server revision learned while local edits are pending must never rebase them. Each edit keeps the server revision and baseline it was made on.
+  - A genuine concurrent edit preserves both versions.
+  - `known_revision` never decreases.
+  - Deterministic regression tests are required.
+  - Carried to M3c-2: applied revisions after initialization describe the **snapshot** content; later local edits stay pending.
+- **Reporting:** every stage-1 criterion is reported individually, partial ones included. C1–C52 are not claimed complete before their stages pass.
+- **Cost and security:**
+  - Free-tier limits re-verified before implementation (2026-12-14, `M3C_PLAN.md` §14);
+  - every authentication, privacy, isolation and data-preservation requirement retained;
+  - no paid services.
+- **Review gate:** the M3c-1 implementation PR awaits independent review and explicit authorization before merging or starting M3c-2.
+- **Not authorized:**
+  - M3c-2 or M3c-3;
+  - production Supabase changes;
+  - real owner data;
+  - V1.2 deployment, Garmin, cloud photos.
+- **Still in force:** the V1.1 app stays live; physical iPhone acceptance stays deferred to M3d.
+
+**How §3 is implemented:** `M3C_PLAN.md` §20.1. A per-record `base` (the server revision the local copy is based on) is the only compare-and-set base, and `known` is a never-decreasing record of what was heard.
+
 ## Open clarifications
 
 | ID | Question | Status |

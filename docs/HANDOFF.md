@@ -1,6 +1,6 @@
 # Handoff
 
-_Last updated: 2026-12-14 by Claude Code. **M1** `64011cd`. **M2a** `68f2ffb`. **M2b** `eb9b233`. **M3a** `42745ec` (AUTH-13). **M3b merged `4078e0c`** (PR #10 at reviewed head `59a2a7c`, AUTH-15; review corrections F19–F22). iPhone P1–P5 passed on `40a6ce3` only; the physical retest is **deferred to M3d**. **M3c proposal** `M3C_PLAN.md` (PR #11) **revised for AUTH-16** (owner decisions O-C1…O-C7 approved; refinements A40–A46 incorporated), awaiting re-review; **M3c implementation not authorized.** Nothing of V1.2 is deployed._
+_Last updated: 2026-12-14 by Claude Code. **M1** `64011cd`. **M2a** `68f2ffb`. **M2b** `eb9b233`. **M3a** `42745ec` (AUTH-13). **M3b merged `4078e0c`** (PR #10 at reviewed head `59a2a7c`, AUTH-15; review corrections F19–F22). iPhone P1–P5 passed on `40a6ce3` only; the physical retest is **deferred to M3d**. **M3c plan approved and merged `4bd674c`** (PR #11, AUTH-17). **M3c-1 implemented** on `feat/v1.2-m3c-sync` (report `M3C1_REPORT.md`), **awaiting independent review; merging it and M3c-2 are not authorized.** Nothing of V1.2 is deployed._
 ## Current state
 
 | Item | State |
@@ -15,8 +15,17 @@ _Last updated: 2026-12-14 by Claude Code. **M1** `64011cd`. **M2a** `68f2ffb`. *
 | V1.1 phone acceptance | **All 11 tests passed, owner-reported** (D27) |
 | Production artwork | Four concepts approved, kept in the external private directory. **Not integrated** (D28). |
 | GitHub Pages side effect | Pages serves `main`'s whole tree, so `/solo-virtus/app/` returns the **unbuilt** `app/index.html` (blank page, no working app, no private data). Source was already public on GitHub. Decision O-9 in `M2_PROPOSAL.md`. |
-| **M3** | **M3a merged `42745ec` (AUTH-13).** **M3b merged `4078e0c`** (AUTH-14, AUTH-15): see "M3b merge verification" and "M3b progress" below. **M3c:** proposal `M3C_PLAN.md`, awaiting review. Environment: Windows 11 Home ARM64, hypervisor present, **no WSL, Docker or Supabase CLI**. |
+| **M3** | **M3a merged `42745ec` (AUTH-13).** **M3b merged `4078e0c`** (AUTH-14, AUTH-15): see "M3b merge verification" and "M3b progress" below. **M3c:** plan merged `4bd674c` (AUTH-17); **M3c-1 implemented, PR awaiting review** (see "M3c-1" below). Environment: Windows 11 Home ARM64, hypervisor present, **no WSL, Docker or Supabase CLI**. |
 | Supabase / Garmin | **Development project `solo-virtus-dev` configured** (synthetic only, `M3B_HOSTED_LOG.md`); production project untouched / Garmin: none |
+
+## M3c-1 (AUTH-17, 2026-12-14)
+- **PR #11 merged** at the reviewed head `1e61039` → main **`4bd674c`** (parents `4078e0c`, `1e61039`; tree identical to the head). Preflight: 3/3 CI passed, 7 documentation files only, scans clean, `index.html` not in the diff. After the merge: CI on main passed (run 49210942552); Pages deployed; live `index.html` sha256 `03f20bce…` = `bca168e` (V1.1 unchanged).
+- **Free tier re-verified** 2026-12-14 (`M3C_PLAN.md` §14): unchanged quotas; newly recorded: fixed 2 GB disk, read-only at 95 %.
+- **M3c-1 built** on `feat/v1.2-m3c-sync`: schema v3, envelopes, push/pull, known/base/applied revisions, deferral, conflicts and resolution, sync context and `syncGen`, Web Locks, scheduling. Details: `M3C1_REPORT.md`, `M3C_PLAN.md` §20. **Not wired to the screens; sync stays disabled for every real profile** (no initialization path until M3c-2).
+- **AUTH-17 §3 safeguard:** pending edits are sent against `base` (the revision they were made on), never against a newer `known`; regression tests mutation-checked.
+- **Fixes found while testing:** photo records are skipped by sync (no server table, O3-4); the M3b concurrency tests wait longer for hold points (lock paths now raise `syncGen`); browser test B11 excludes `sync_state` from its fingerprint.
+- **Tests run locally (Windows):** unit 401 (398 passed, 3 skipped; five consecutive full runs green); typecheck, lint, build, size (initial JS 75.1 KB gzip of 250), privacy check all pass; Playwright 91 (73 passed, 17 skipped by design, B11 fixed and the account file re-run green). The real-server tests (C5, C22–C24, C26, C29, resources) run only in CI.
+- **Next:** independent review of the M3c-1 PR. Do not merge it or start M3c-2 without explicit authorization. Carry to M3c-2: applied revisions after initialization describe the snapshot, never later local edits (AUTH-17).
 
 ## M3b merge verification (AUTH-15, 2026-12-14)
 - **Preflight:**

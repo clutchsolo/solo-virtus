@@ -153,6 +153,27 @@ describe('C1–C5 push', () => {
     expect((await a.engine.runCycle()).status).toBe('paused');
   });
 
+  it('C4: a rejected change goes to sync_failed, its outbox entries stay, the record is blocked, others still sync', async () => {
+    const bad = await add<MealLogRow>(a, 'meal_logs', { ...rows.meal('Bad'), local_date: 'not a date' }); // invalid on the server
+    const good = await meal(a, 'Good');
+    const r = await ok(a);
+    expect(r.failed).toBe(1);
+    expect(await a.db.sync_failed.toArray()).toEqual([expect.objectContaining({ table: 'meal_logs', row_id: bad.id, reason: 'invalid' })]);
+    expect(await a.db.outbox.where('[table+row_id]').equals(['meal_logs', bad.id]).count()).toBe(1); // kept
+    expect(fake.row(U, 'meal_logs', good.id)).toBeDefined();
+    expect(fake.row(U, 'meal_logs', bad.id)).toBeUndefined();
+    await rename(a, 'meal_logs', bad.id, bad.revision, 'Still bad');
+    expect((await a.engine.freeze()).some((e) => e.row_id === bad.id)).toBe(false); // blocked until retried or discarded
+  });
+
+  it('C4: a record over 1.5 MiB is never sent; it is reported as too large and kept', async () => {
+    const big = await add<MealLogRow>(a, 'meal_logs', { ...rows.meal('x'.repeat(10)), name: 'x'.repeat(1_600_000) });
+    await ok(a);
+    expect(await a.db.sync_failed.toArray()).toEqual([expect.objectContaining({ row_id: big.id, reason: 'too_large' })]);
+    expect(fake.log.filter((l) => l.startsWith('sv_apply_changes'))).toHaveLength(0);
+    expect(await outboxCount(a)).toBe(1);
+  });
+
   it('C5: the operation mapping (§4.1), including a local-only tombstone', async () => {
     const local = await meal(a, 'Never synced');
     await a.repo.remove('meal_logs', local.id, 1, 'test');
@@ -178,6 +199,15 @@ describe('C1–C5 push', () => {
     expect((await a.engine.freeze())[0]).toMatchObject({ op: 'replace', base_revision: 1 });
     await ok(a);
     expect(fake.row(U, 'programs', p.id)!.data.name).toBe('Replaced');
+  });
+
+  it('C5: photo records stay on this device (O3-4): never sent, their outbox entries left untouched', async () => {
+    await add(a, 'photo_meta', { local_date: '2030-01-02', sha256: 'a'.repeat(64), media_type: 'image/jpeg', bytes: 10, sync_mode: 'local' });
+    await meal(a);
+    expect((await a.engine.freeze()).map((e) => e.table)).toEqual(['meal_logs']);
+    await ok(a);
+    expect(await a.db.outbox.where('table').equals('photo_meta').count()).toBe(1);
+    expect(fake.log.join()).not.toContain('photo');
   });
 
   it('C5: every ordinary M2 update path is accepted as an `update`', async () => {

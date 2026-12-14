@@ -307,7 +307,8 @@ const recordsDigest = (page: Page) =>
         r.onsuccess = () => res(r.result);
         r.onerror = () => rej(r.error);
       });
-      for (const store of [...db.objectStoreNames].sort()) {
+      // `sync_state` holds the sync generation, which every lock raises by design (M3c, §8.4): bookkeeping, not records.
+      for (const store of [...db.objectStoreNames].filter((s) => s !== 'sync_state').sort()) {
         dump[`${name}/${store}`] = await new Promise((res, rej) => {
           const r = db.transaction(store).objectStore(store).getAll();
           r.onsuccess = () => res(r.result);
