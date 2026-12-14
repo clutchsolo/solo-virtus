@@ -1,8 +1,9 @@
 import type { BaseRow, EntityTableName, MealLogRow, SessionRow, SetRow, SvDb } from '../data/db';
+import { ENTITY_TABLES } from '../data/db';
 import { programId } from '../data/ids';
 import { seed } from '../data/testSupport';
 import type { Repository } from '../data/repo';
-import { contentHash } from './content';
+import { contentHash, LOCAL_ONLY_TABLES } from './content';
 import { previewConflict, resolveConflict } from './conflicts';
 import { GEN_KEY, SyncAbortedError, type ContextGuard, type SyncContext } from './context';
 import { SyncEngine, type EngineDeps } from './engine';
@@ -90,7 +91,6 @@ export type ConvergenceEnv = {
 };
 export type RoundReport = { round: number; records: number; conflictsResolved: number; aborted: number; errors: number; requests: number; bytesIn: number; bytesOut: number };
 
-const TABLES: EntityTableName[] = ['programs', 'sessions', 'session_exercises', 'sets', 'meal_logs'];
 
 function engine(env: ConvergenceEnv, d: SimDevice, rng: Rng, opts: { faults: boolean }, counters: { aborted: number }): SyncEngine {
   const guard = new FlipGuard();
@@ -196,7 +196,8 @@ export async function compare(env: ConvergenceEnv): Promise<Mismatch[]> {
     const pending = { outbox: await d.db.outbox.count(), inflight: await d.db.sync_inflight.count(), conflicts: await d.db.sync_conflicts.where('status').equals('open').count(), deferred: await d.db.sync_deferred.count(), failed: await d.db.sync_failed.count() };
     for (const [k, v] of Object.entries(pending)) if (v !== 0) out.push(`${d.name}: ${v} ${k} (expected none)`);
     const seen = new Set<string>();
-    for (const t of TABLES) {
+    // Every synced table, not only the ones the simulation edits: anything on the server must be on every device.
+    for (const t of ENTITY_TABLES.filter((x) => !LOCAL_ONLY_TABLES.has(x))) {
       for (const r of (await d.db.table(t).toArray()) as Record<string, unknown>[]) {
         const k = `${t}/${r.id as string}`;
         seen.add(k);
