@@ -203,4 +203,5 @@ Planned in `M3B_PLAN.md` §5. Synthetic accounts only; no upload. **Status:** im
 - [x] iPhone Safari P1–P5, after PH-1/PH-2 (owner-reported).
 - [x] CSP (build strict; dev only what Vite needs), no privileged credentials in `dist/`, regression, privacy and secret scans, dependency audit (0 vulnerabilities), CI, production V1.1 check (live `index.html` identical to `bca168e`).
 - [x] F19–F22 (independent review): deterministic concurrency tests for identity, ordering, recovery isolation and session loss (`concurrency.test.ts`, 27), the session-loss watcher, and a two-tab browser test.
-- [ ] Repeated after F19–F22: hosted D2, D3, D5 and iPhone P1–P5 (`M3B_HOSTED_LOG.md` §7b).
+- [x] Repeated after F19–F22: hosted D2, D3, D5 (passed 2026-12-13, owner-reported).
+- [ ] Repeated after F19–F22: iPhone P1–P5 (`M3B_HOSTED_LOG.md` §7b).

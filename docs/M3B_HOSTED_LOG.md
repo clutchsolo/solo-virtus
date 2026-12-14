@@ -178,10 +178,35 @@ The review corrections change the real requests for sign-out, checks, registrati
 - D2, D3 and D5 on the development project;
 - iPhone P1–P5.
 
-D4 (database only) is not affected. Results will be recorded here.
+D4 (database only) is not affected.
+
+Setup: a development-configured build of `7eecd32` served at `http://127.0.0.1:4173` (allow-listed). That is a new browser origin, so the local registry starts empty. Owner's desktop Edge.
+
+**D2 repeat (2026-12-13), passed (owner-reported):**
+1. C refused;
+2. A signs in and links "This device" ("Linked. Nothing was uploaded.", "Allowed");
+3. sign-out: "Locked on this device. **Signed out on the server.**" The real `/logout` request now goes through the pinned client;
+4. B: still locked, "Another account is signed in";
+5. B out, A in: unlocked, data tools back;
+6. Edge fully closed and reopened: still A, profile opens, the startup check locks nothing.
+
+**D3 repeat (2026-12-13), passed (owner-reported).** The database didn't change, so the SQL "acting as A" checks were not repeated.
+1. A removed (`removed`); after a reload the pinned startup check locks: "…not currently allowed…";
+2. A signs in: refused, still locked;
+3. A re-added (`restored`), reload: still locked;
+4. A signs in deliberately: unlocked, "Allowed".
+
+**D5 repeat (2026-12-13), passed (owner-reported; 2 emails to the owner's address):**
+1. Email 1, requested in an InPrivate window and pasted into the normal window: refused ("…browser where you asked for it…"), address bar cleaned; A stays signed in and the profile opens;
+2. email 2, opened in the normal window: "Set a new password", address bar cleaned;
+3. reload: still "Set a new password". The marker's recorded session matched the stored one;
+4. new password set: "Password changed…" (the real `PUT /user` now goes through the pinned client); the same link again: "This link has expired";
+5. sign-in with the new password works, and A's profile stays locked ("Another account is signed in"); sign-out, then A signs in: profile opens, "Allowed".
+
+**Still to repeat:** iPhone P1–P5.
 
 ## 7. Remaining
 
-- Section 7b (repeat D2, D3, D5 and P1–P5 after F19–F22).
+- Section 7b: D2, D3 and D5 repeated and passed; iPhone P1–P5 still to repeat.
 - Synthetic A and B and the owner's account stay for M3c; Synthetic C stays not allow-listed; Synthetic D is deleted.
 - At the end of M3: pause or delete the development project (§1.8).

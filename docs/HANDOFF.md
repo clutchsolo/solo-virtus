@@ -75,7 +75,7 @@ _Last updated: 2026-12-13 by Claude Code. **M1** `64011cd`. **M2a** `68f2ffb`. *
 - **Tests:** 327 unit, 75 browser (14 account, including a real two-tab test). Lint, typecheck, build, size (75.0 KB), privacy, audit 0 and key scans all pass.
 
 **Next:**
-1. **Repeat hosted D2, D3, D5** on the development project (owner-assisted). The real sign-out, check, registration and password-change requests changed. D4 is not affected.
+1. ~~Repeat hosted D2, D3, D5~~ **passed again, 2026-12-13** (owner-reported; `M3B_HOSTED_LOG.md` §7b).
 2. **Repeat iPhone P1–P5** (phone helper again, PH-1/PH-2 in place).
 3. Then update the PR for the independent re-review. **No merge without explicit authorization**; M3c is not started and not authorized.
 4. At the end of M3: pause or delete the development project.
