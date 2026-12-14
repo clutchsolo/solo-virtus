@@ -48,7 +48,7 @@ function world(b: Behaviour = {}) {
     storage.setItem(AUTH_STORAGE_KEY, JSON.stringify({ access_token: token(user, sessionId), user: { id: user, email: 'synthetic-a@example.invalid' } }));
     return { access_token: token(user, sessionId) };
   };
-  const client: ClientLike = {
+  const client = {
     auth: {
       signInWithPassword: (async ({ password }: { email: string; password: string }) => {
         calls.push('signInWithPassword');
@@ -91,8 +91,16 @@ function world(b: Behaviour = {}) {
       return { data: null, error: null };
     },
   };
+  // The pinned client of this fake is the same fake server (it has one session at a time).
+  const pinned = async () => ({
+    rpc: client.rpc,
+    getUser: client.auth.getUser as () => Promise<{ error: unknown }>,
+    signOut: (scope: 'local' | 'global') => (client.auth.signOut as (o: { scope: string }) => Promise<{ error: unknown }>)({ scope }),
+    updateUser: client.auth.updateUser as (a: { password: string }) => Promise<{ error: unknown }>,
+  });
   const deps: Deps = {
-    client: async () => client,
+    client: async () => client as unknown as ClientLike,
+    pinned,
     discard: async () => void calls.push('discard'),
     storage,
     registry,
@@ -209,8 +217,8 @@ describe('authorization recheck (A36)', () => {
   it('temporary failures (network, 5xx, unknown) change nothing', async () => {
     for (const status of [() => Promise.reject(new Error('offline')), () => ({ error: { code: 'PGRST301', message: 'JWT expired' } }), () => ({ error: { status: 503 } })]) {
       const w = await boundWorld();
-      const real = await w.deps.client();
-      w.deps.client = async () => ({ ...real, rpc: async () => (await status()) as { data: unknown; error: unknown } });
+      const real = w.deps.pinned;
+      w.deps.pinned = async (t) => ({ ...(await real(t)), rpc: async () => (await status()) as { data: unknown; error: unknown } });
       expect(await checkAuthorization(w.deps)).toBe('temporary');
       expect(await accessFor(w.deps, await w.entry())).toEqual({ open: true });
     }

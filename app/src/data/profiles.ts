@@ -43,9 +43,25 @@ export type ProfileEntry = {
   authorization: Authorization | null;
 };
 
-/** Device-wide state (key → value). `deviceId`: this browser's sync device id. `recovery`: an unfinished
- *  password recovery (A37) — while present, no profile opens. */
-export type DeviceState = { key: 'deviceId'; value: string } | { key: 'recovery'; value: { startedAt: string } };
+/**
+ * An unfinished password recovery (A37, F21): while present, no profile opens. `nonce` identifies the link being
+ * processed; `exchanging` = the code exchange started but its result isn't known yet (`priorSessionId`: the session
+ * stored before it, so an interrupted exchange can tell which session it created); `established` = the exchange
+ * succeeded and created exactly the session `userId`/`sessionId`, the only one a new password may be set with.
+ */
+export type RecoveryMarker = {
+  nonce: string;
+  startedAt: string;
+  state: 'exchanging' | 'established';
+  priorSessionId: string | null;
+  userId: string | null;
+  sessionId: string | null;
+};
+
+/** Device-wide state (key → value). `deviceId`: this browser's sync device id. `recovery`: see RecoveryMarker.
+ *  `authEpoch`: the operation generation (F20), raised by every deliberate account operation. */
+export type DeviceState = { key: 'deviceId'; value: string } | { key: 'recovery'; value: RecoveryMarker | { startedAt: string } } | { key: 'authEpoch'; value: number };
+export type DeviceMap = Map<string, DeviceState['value']>;
 
 class RegistryDb extends Dexie {
   profiles!: Table<ProfileEntry, string>;
@@ -238,18 +254,53 @@ export async function ensureDefaultProfile(opts: RegistryOptions = {}): Promise<
   });
 }
 
+/** One atomic registry step (F19, F20): what `fn` decided, written together or not at all. */
+export type RegistryStep<T> = { profiles?: ProfileEntry[]; put?: DeviceState[]; remove?: DeviceState['key'][]; result: T };
+
+const MARKER_KEYS = 'nonce,priorSessionId,sessionId,startedAt,state,userId';
+function checkDevice(d: DeviceState): DeviceState {
+  const bad = (why: string) => new RegistryUnreadableError(`device ${d.key}: ${why}`);
+  if (d.key === 'authEpoch' && (!Number.isSafeInteger(d.value) || d.value < 0)) throw bad('invalid value');
+  if (d.key === 'recovery') {
+    const m = asRecord(d.value, bad);
+    if (Object.keys(m).sort().join(',') !== MARKER_KEYS) throw bad('invalid fields');
+    if (typeof m.nonce !== 'string' || !UUID.test(m.nonce) || !isDate(m.startedAt)) throw bad('invalid marker');
+    if (m.state === 'exchanging' && (m.userId !== null || m.sessionId !== null)) throw bad('invalid exchanging marker');
+    if (m.state === 'established' && (typeof m.userId !== 'string' || !UUID.test(m.userId) || typeof m.sessionId !== 'string')) throw bad('invalid established marker');
+    if (m.state !== 'exchanging' && m.state !== 'established') throw bad('invalid state');
+  }
+  return d;
+}
+
+/**
+ * Read and change the registry in ONE transaction (profiles and device state together). `fn` must be synchronous:
+ * it decides from the current state (and may read the stored session, which is synchronous) and returns the
+ * changes; throwing aborts the step and nothing is written. This is the only way guarded commits are made: a
+ * check and the change it allows can never be separated by another tab's change.
+ */
+export async function registryStep<T>(fn: (current: ProfileEntry[], device: DeviceMap) => RegistryStep<T>, opts: RegistryOptions = {}): Promise<T> {
+  return atomically(opts, async (db, current) => {
+    const device: DeviceMap = new Map((await db.device.toArray()).map((d) => [d.key, d.value] as const));
+    const step = fn(current.map((e) => structuredClone(e)), device);
+    const changed = (step.profiles ?? []).map((e, i) => checkEntry(e, `update ${i}`));
+    for (const e of changed) if (!current.some((c) => c.profileId === e.profileId)) throw new RegistryUnreadableError('update of an unknown profile');
+    const puts = (step.put ?? []).map(checkDevice);
+    if (changed.length) await db.profiles.bulkPut(changed);
+    if (puts.length) await db.device.bulkPut(puts);
+    if (step.remove?.length) await db.device.bulkDelete(step.remove);
+    return step.result;
+  });
+}
+
 /**
  * Change entries atomically. `fn` receives every current entry and returns the entries to write (validated
  * strictly before anything is written; one invalid result aborts the whole step).
  */
-export async function updateProfiles(fn: (current: ProfileEntry[], device: Map<string, DeviceState['value']>) => ProfileEntry[] | Promise<ProfileEntry[]>, opts: RegistryOptions = {}): Promise<ProfileEntry[]> {
-  return atomically(opts, async (db, current) => {
-    const device = new Map((await db.device.toArray()).map((d) => [d.key, d.value] as const));
-    const changed = (await fn(current.map((e) => structuredClone(e)), device)).map((e, i) => checkEntry(e, `update ${i}`));
-    for (const e of changed) if (!current.some((c) => c.profileId === e.profileId)) throw new RegistryUnreadableError('update of an unknown profile');
-    if (changed.length) await db.profiles.bulkPut(changed);
-    return changed;
-  });
+export async function updateProfiles(fn: (current: ProfileEntry[], device: DeviceMap) => ProfileEntry[], opts: RegistryOptions = {}): Promise<ProfileEntry[]> {
+  return registryStep((current, device) => {
+    const profiles = fn(current, device);
+    return { profiles, result: profiles };
+  }, opts);
 }
 
 export async function readDeviceState(opts: RegistryOptions = {}): Promise<Map<string, DeviceState['value']>> {
@@ -270,12 +321,16 @@ export async function ensureDeviceId(opts: RegistryOptions = {}): Promise<string
   );
 }
 
-export async function setRecoveryMarker(startedAt: string, opts: RegistryOptions = {}): Promise<void> {
-  await withRegistry(opts, (db) => db.device.put({ key: 'recovery', value: { startedAt } }));
+/** The recovery marker, or null. A marker in an older format (M3b before F21) is returned as `legacy`. */
+export function recoveryMarkerOf(device: DeviceMap): RecoveryMarker | 'legacy' | null {
+  const v = device.get('recovery');
+  if (v === undefined) return null;
+  return v && typeof v === 'object' && 'nonce' in v ? v : 'legacy';
 }
-export async function clearRecoveryMarker(opts: RegistryOptions = {}): Promise<void> {
-  await withRegistry(opts, (db) => db.device.delete('recovery'));
-}
+export const authEpochOf = (device: DeviceMap): number => {
+  const v = device.get('authEpoch');
+  return typeof v === 'number' ? v : 0;
+};
 
 /** `sv2-p-*` databases that exist in this browser but are not in the registry (reported, never deleted). */
 export async function unlistedProfileDatabases(opts: RegistryOptions = {}): Promise<string[]> {

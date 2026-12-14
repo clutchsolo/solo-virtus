@@ -1,4 +1,4 @@
-import { updateProfiles, type Authorization, type LockReason, type ProfileEntry, type RegistryOptions, type ServerSignOut } from '../data/profiles';
+import { authEpochOf, recoveryMarkerOf, registryStep, updateProfiles, type Authorization, type DeviceMap, type LockReason, type ProfileEntry, type RecoveryMarker, type RegistryOptions, type ServerSignOut } from '../data/profiles';
 
 // Durable local locks and locally persisted authorization (A35, A36), as atomic registry steps.
 //
@@ -51,6 +51,43 @@ export function onLockChange(fn: () => void): () => void {
 
 const nowIso = (opts: RegistryOptions) => (opts.now?.() ?? new Date()).toISOString();
 
+// ---------------------------------------------------------------------------------------------------------
+// Operation generations (F20)
+//
+// `authEpoch` (registry device store, shared by every tab) is raised by every DELIBERATE account operation: sign-in,
+// sign-out, opening a reset link, cancelling a reset. An operation remembers the generation it started in. A
+// change that GRANTS access (unlock, link, "authorized", an established reset) is committed only by a guarded
+// registry step that re-checks, inside the same transaction, that no newer deliberate operation started and that
+// the stored session is still the one the operation used. Changes that only RESTRICT (locks) are never guarded:
+// locking is always safe.
+// ---------------------------------------------------------------------------------------------------------
+
+/** A guarded commit found that a newer operation or a different session took over: nothing was written. */
+export class SupersededError extends Error {
+  override name = 'SupersededError';
+  constructor() {
+    super('A newer account operation took over. Nothing was changed.');
+  }
+}
+
+/** Checked inside the commit's transaction; false = superseded. */
+export type Guard = (device: DeviceMap) => boolean;
+const check = (guard: Guard | undefined, device: DeviceMap) => {
+  if (guard && !guard(device)) throw new SupersededError();
+};
+
+/** Start a deliberate operation: raise the generation (atomically, across tabs) and return the new one. */
+export async function beginOperation(opts: RegistryOptions = {}): Promise<number> {
+  return registryStep((_all, device) => {
+    const epoch = authEpochOf(device) + 1;
+    return { put: [{ key: 'authEpoch', value: epoch }], result: epoch };
+  }, opts);
+}
+
+export async function currentEpoch(opts: RegistryOptions = {}): Promise<number> {
+  return registryStep((_all, device) => ({ result: authEpochOf(device) }), opts);
+}
+
 /**
  * Lock every profile bound to `userId` (A35). An existing lock is kept as it is (its first reason and session stay);
  * locking never touches records. Returns the ids of the profiles that are locked afterwards.
@@ -82,80 +119,126 @@ export async function recordServerSignOut(userId: string, sessionId: string | nu
 
 /**
  * Definitive authorization rejection or revocation (A36): lock with the reason and record the authorization as
- * revoked. Temporary failures must never reach this function.
+ * revoked. Temporary failures must never reach this function. `when` (optional) is checked in the same
+ * transaction; false = nothing changes (used for session-level revocations that may be stale). Returns whether
+ * it applied.
  */
-export async function revokeAuthorizationOf(userId: string, reason: 'not_authorized' | 'revoked', sessionId: string | null, opts: RegistryOptions = {}) {
+export async function revokeAuthorizationOf(userId: string, reason: 'not_authorized' | 'revoked', sessionId: string | null, opts: RegistryOptions = {}, when?: Guard): Promise<boolean> {
   const at = nowIso(opts);
-  await updateProfiles(
-    (all) =>
-      all
-        .filter((e) => e.bindingState === 'bound' && e.boundUserId === userId)
-        .map((e) => ({
-          ...e,
-          lock: e.lock ?? { reason, lockedAt: at, lockedSessionId: sessionId, serverSignOut: 'not_applicable' },
-          authorization: reason === 'not_authorized' ? { ...e.authorization!, status: 'revoked', checkedAt: at } : e.authorization,
-        })),
-    opts,
-  );
+  const applied = await registryStep((all, device) => {
+    if (when && !when(device)) return { result: false };
+    const profiles = all
+      .filter((e) => e.bindingState === 'bound' && e.boundUserId === userId)
+      .map((e) => ({
+        ...e,
+        lock: e.lock ?? { reason, lockedAt: at, lockedSessionId: sessionId, serverSignOut: 'not_applicable' as ServerSignOut },
+        authorization: reason === 'not_authorized' ? { ...e.authorization!, status: 'revoked' as const, checkedAt: at } : e.authorization,
+      }));
+    return { profiles, result: true };
+  }, opts);
   announce('locked');
+  return applied;
 }
 
-/** A successful online authorization check for `userId` (A36): recorded, never unlocking by itself. */
-export async function recordAuthorized(userId: string, protocol: number, opts: RegistryOptions = {}) {
+/** A successful online authorization check for `userId` (A36): recorded, never unlocking by itself. Guarded. */
+export async function recordAuthorized(userId: string, protocol: number, opts: RegistryOptions = {}, guard?: Guard) {
   const at = nowIso(opts);
-  await updateProfiles(
-    (all) =>
-      all
-        .filter((e) => e.bindingState === 'bound' && e.boundUserId === userId && !e.lock)
-        .map((e) => ({ ...e, authorization: { userId, status: 'authorized', checkedAt: at, protocol } satisfies Authorization })),
-    opts,
-  );
+  await registryStep((all, device) => {
+    check(guard, device);
+    const profiles = all
+      .filter((e) => e.bindingState === 'bound' && e.boundUserId === userId && !e.lock)
+      .map((e) => ({ ...e, authorization: { userId, status: 'authorized', checkedAt: at, protocol } satisfies Authorization }));
+    return { profiles, result: undefined };
+  }, opts);
   announce('authorization');
 }
 
 /**
  * Unlock after a DELIBERATE sign-in (A35): only the sign-in flow calls this, after the user submitted the form,
- * the server returned a new session for `userId`, and an online authorization check succeeded. A lock made for
- * the same session id is never lifted (a stale session can't unlock). Returns the unlocked profile ids.
+ * the server returned a new session for `userId`, and an online authorization check with THAT session succeeded.
+ * Guarded (F20): nothing changes if a newer operation started or the stored session is no longer this one. A lock
+ * made for the same session id is never lifted (a stale session can't unlock). An older unfinished password reset
+ * is ended in the same step. Returns the unlocked profile ids.
  */
-export async function unlockAfterDeliberateSignIn(userId: string, sessionId: string | null, protocol: number, opts: RegistryOptions = {}): Promise<string[]> {
+export async function unlockAfterDeliberateSignIn(userId: string, sessionId: string, protocol: number, opts: RegistryOptions = {}, guard?: Guard): Promise<string[]> {
   const at = nowIso(opts);
-  const changed = await updateProfiles(
-    (all) =>
-      all
-        .filter((e) => e.bindingState === 'bound' && e.boundUserId === userId)
-        .filter((e) => !e.lock || sessionId === null || e.lock.lockedSessionId !== sessionId)
-        .map((e) => ({ ...e, lock: null, authorization: { userId, status: 'authorized', checkedAt: at, protocol } satisfies Authorization })),
-    opts,
-  );
+  const ids = await registryStep((all, device) => {
+    check(guard, device);
+    const profiles = all
+      .filter((e) => e.bindingState === 'bound' && e.boundUserId === userId)
+      .filter((e) => !e.lock || e.lock.lockedSessionId !== sessionId)
+      .map((e) => ({ ...e, lock: null, authorization: { userId, status: 'authorized', checkedAt: at, protocol } satisfies Authorization }));
+    return { profiles, remove: recoveryMarkerOf(device) ? ['recovery' as const] : [], result: profiles.map((e) => e.profileId) };
+  }, opts);
   announce('unlocked');
-  return changed.map((e) => e.profileId);
+  announce('recovery');
+  return ids;
 }
 
-/** Bind an unbound profile (A15): only when it is still unbound and its label still matches the confirmation. */
+/** Bind an unbound profile (A15): only when it is still unbound and its label still matches the confirmation.
+ *  Guarded (F19): the session that was checked and registered must still be the stored one. */
 export async function bindProfile(
   args: { profileId: string; expectedLabel: string; userId: string; email: string; deviceId: string; protocol: number },
   opts: RegistryOptions = {},
+  guard?: Guard,
 ): Promise<ProfileEntry> {
   const at = nowIso(opts);
-  const [bound] = await updateProfiles((all) => {
+  const bound = await registryStep((all, device) => {
+    check(guard, device);
     const e = all.find((x) => x.profileId === args.profileId);
     if (!e) throw new Error('This profile no longer exists. Nothing was linked.');
     if (e.bindingState !== 'unbound') throw new Error('This profile is already linked. Nothing was changed.');
     if (e.label !== args.expectedLabel) throw new Error('The profile changed while you were confirming. Nothing was linked.');
-    return [
-      {
-        ...e,
-        bindingState: 'bound',
-        boundUserId: args.userId,
-        boundEmail: args.email,
-        boundAt: at,
-        deviceId: args.deviceId,
-        lock: null,
-        authorization: { userId: args.userId, status: 'authorized', checkedAt: at, protocol: args.protocol },
-      },
-    ];
+    const next: ProfileEntry = {
+      ...e,
+      bindingState: 'bound',
+      boundUserId: args.userId,
+      boundEmail: args.email,
+      boundAt: at,
+      deviceId: args.deviceId,
+      lock: null,
+      authorization: { userId: args.userId, status: 'authorized', checkedAt: at, protocol: args.protocol },
+    };
+    return { profiles: [next], result: next };
   }, opts);
   announce('bound');
-  return bound!;
+  return bound;
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Recovery marker (A37, F21)
+// ---------------------------------------------------------------------------------------------------------
+
+/** A reset link is being processed: a new generation and an `exchanging` marker, in one step. Returns the epoch. */
+export async function startRecovery(nonce: string, priorSessionId: string | null, opts: RegistryOptions = {}): Promise<number> {
+  const marker: RecoveryMarker = { nonce, startedAt: nowIso(opts), state: 'exchanging', priorSessionId, userId: null, sessionId: null };
+  const epoch = await registryStep((_all, device) => {
+    const next = authEpochOf(device) + 1;
+    return { put: [{ key: 'authEpoch', value: next }, { key: 'recovery', value: marker }], result: next };
+  }, opts);
+  announce('recovery');
+  return epoch;
+}
+
+/** The exchange created `userId`/`sessionId`: mark the reset established, only if it is still THIS reset (guarded). */
+export async function establishRecovery(nonce: string, userId: string, sessionId: string, opts: RegistryOptions = {}, guard?: Guard) {
+  await registryStep((_all, device) => {
+    check(guard, device);
+    const m = recoveryMarkerOf(device);
+    if (!m || m === 'legacy' || m.nonce !== nonce || m.state !== 'exchanging') throw new SupersededError();
+    return { put: [{ key: 'recovery', value: { ...m, state: 'established', userId, sessionId } }], result: undefined };
+  }, opts);
+  announce('recovery');
+}
+
+/** Remove the marker only if it is still the one identified by `nonce` (a stale operation never clears a newer
+ *  reset). `nonce: null` = any marker (deliberate cancel, or an old-format marker). */
+export async function clearRecovery(nonce: string | null, opts: RegistryOptions = {}): Promise<boolean> {
+  const cleared = await registryStep((_all, device) => {
+    const m = recoveryMarkerOf(device);
+    if (!m || (nonce !== null && (m === 'legacy' || m.nonce !== nonce))) return { result: false };
+    return { remove: ['recovery'], result: true };
+  }, opts);
+  if (cleared) announce('recovery');
+  return cleared;
 }

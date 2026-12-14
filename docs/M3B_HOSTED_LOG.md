@@ -172,8 +172,16 @@ Phone server log: 107 requests, all from the iPhone's address, all successful.
 - iPhone: test site data deleted, test CA removed (no longer in Certificate Trust Settings).
 - Computer: firewall test rules removed (the two broad Node.js rules stay off); nothing listening on 8080/8443; test folder deleted; back on the usual Wi-Fi.
 
+## 7b. Repeated after the F19–F22 corrections (pending)
+
+The review corrections change the real requests for sign-out, checks, registration and the password change (`M3B_REVIEW_F19_F22.md` §6). To repeat on the corrected code:
+- D2, D3 and D5 on the development project;
+- iPhone P1–P5.
+
+D4 (database only) is not affected. Results will be recorded here.
+
 ## 7. Remaining
 
-- Nothing remains for M3b on the hosted project.
+- Section 7b (repeat D2, D3, D5 and P1–P5 after F19–F22).
 - Synthetic A and B and the owner's account stay for M3c; Synthetic C stays not allow-listed; Synthetic D is deleted.
 - At the end of M3: pause or delete the development project (§1.8).

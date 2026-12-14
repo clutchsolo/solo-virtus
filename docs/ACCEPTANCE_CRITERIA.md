@@ -187,7 +187,7 @@ All run in a disposable Supabase stack inside GitHub Actions, with synthetic dat
 
 ## M3b — authentication, authorization and account binding (AUTH-14)
 
-Planned in `M3B_PLAN.md` §5. Synthetic accounts only; no upload. **Status:** implemented on `feat/v1.2-m3b-auth` (PR #10); every item below passed, 2026-12-11; **awaiting independent review** (not merged).
+Planned in `M3B_PLAN.md` §5. Synthetic accounts only; no upload. **Status:** implemented on `feat/v1.2-m3b-auth` (PR #10); every item below passed on `40a6ce3`, 2026-12-11. The independent review (2026-12-13) found F19–F22; they are corrected and the hosted and phone items are being repeated. **Not merged.**
 
 - [x] Automated B1–B24, including:
   - durable local lock: offline and failed SDK sign-out, stale session restoration, tabs, subsequent sign-in (A35);
@@ -202,3 +202,5 @@ Planned in `M3B_PLAN.md` §5. Synthetic accounts only; no upload. **Status:** im
   - hosted recovery cases.
 - [x] iPhone Safari P1–P5, after PH-1/PH-2 (owner-reported).
 - [x] CSP (build strict; dev only what Vite needs), no privileged credentials in `dist/`, regression, privacy and secret scans, dependency audit (0 vulnerabilities), CI, production V1.1 check (live `index.html` identical to `bca168e`).
+- [x] F19–F22 (independent review): deterministic concurrency tests for identity, ordering, recovery isolation and session loss (`concurrency.test.ts`, 27), the session-loss watcher, and a two-tab browser test.
+- [ ] Repeated after F19–F22: hosted D2, D3, D5 and iPhone P1–P5 (`M3B_HOSTED_LOG.md` §7b).

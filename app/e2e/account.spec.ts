@@ -29,10 +29,12 @@ type Mock = {
   logout: 'ok' | 'fail';
   pkce: 'ok' | 'used';
   current: User | null; // the user of the most recent session issued (for /user)
+  statusFor: string[]; // the account whose token each authorization check carried
+  hold: { userId: string; until: Promise<void> } | null; // delay that account's next authorization check
 };
 
 async function mockServer(context: BrowserContext): Promise<Mock> {
-  const m: Mock = { log: [], bodies: [], users: USERS.map((u) => ({ ...u })), statusMode: 'ok', logout: 'ok', pkce: 'ok', current: null };
+  const m: Mock = { log: [], bodies: [], users: USERS.map((u) => ({ ...u })), statusMode: 'ok', logout: 'ok', pkce: 'ok', current: null, statusFor: [], hold: null };
   let sid = 0;
   const session = (u: User) => {
     m.current = u;
@@ -48,6 +50,7 @@ async function mockServer(context: BrowserContext): Promise<Mock> {
       user: { id: u.id, aud: 'authenticated', role: 'authenticated', email: u.email, app_metadata: {}, user_metadata: {}, created_at: '2030-01-01T00:00:00Z' },
     };
   };
+  const userOf = (u: User) => ({ id: u.id, aud: 'authenticated', role: 'authenticated', email: u.email, app_metadata: {}, user_metadata: {}, created_at: '2030-01-01T00:00:00Z' });
   const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET,POST,PUT,DELETE,OPTIONS', 'x-supabase-api-version': '2024-01-01' };
   const json = (status: number, body: unknown) => ({ status, headers: { ...cors, 'content-type': 'application/json' }, body: JSON.stringify(body) });
   const authErr = (status: number, code: string) => json(status, { code, error_code: code, msg: 'synthetic error' });
@@ -65,6 +68,11 @@ async function mockServer(context: BrowserContext): Promise<Mock> {
         return {};
       }
     })();
+    const bearerUser = () => {
+      const auth = req.headers()['authorization'] ?? '';
+      const sub = (JSON.parse(Buffer.from(auth.split('.')[1] ?? '', 'base64url').toString() || '{}') as { sub?: string }).sub;
+      return m.users.find((x) => x.id === sub) ?? null;
+    };
     switch (key) {
       case 'POST /auth/v1/token?grant_type=password': {
         const u = m.users.find((x) => x.email === body.email);
@@ -77,12 +85,17 @@ async function mockServer(context: BrowserContext): Promise<Mock> {
       }
       case 'POST /auth/v1/logout':
         return m.logout === 'ok' ? route.fulfill({ status: 204, headers: cors }) : route.abort('internetdisconnected');
-      case 'GET /auth/v1/user':
-        return route.fulfill(json(200, session(m.current ?? A).user));
+      // Like GoTrue: /user acts as the session whose token it was SENT (F19), never "the latest" one.
+      case 'GET /auth/v1/user': {
+        const u = bearerUser();
+        return u ? route.fulfill(json(200, userOf(u))) : route.fulfill(authErr(403, 'session_not_found'));
+      }
       case 'PUT /auth/v1/user': {
-        A.password = String(body.password ?? A.password);
-        m.users[0]!.password = String(body.password ?? m.users[0]!.password);
-        return route.fulfill(json(200, session(A).user));
+        const u = bearerUser();
+        if (!u) return route.fulfill(authErr(403, 'session_not_found'));
+        u.password = String(body.password ?? u.password);
+        if (u.id === A.id) A.password = u.password;
+        return route.fulfill(json(200, userOf(u)));
       }
       case 'POST /auth/v1/recover':
         return route.fulfill(json(200, {}));
@@ -91,6 +104,12 @@ async function mockServer(context: BrowserContext): Promise<Mock> {
         const auth = req.headers()['authorization'] ?? '';
         const sub = JSON.parse(Buffer.from(auth.split('.')[1] ?? '', 'base64url').toString() || '{}').sub as string;
         const u = m.users.find((x) => x.id === sub);
+        m.statusFor.push(u?.email ?? '-');
+        if (m.hold && m.hold.userId === sub) {
+          const h = m.hold;
+          m.hold = null;
+          await h.until;
+        }
         if (!u?.allowed) return route.fulfill(json(403, { code: '42501', message: 'sv:not_authorized', details: null, hint: null }));
         return route.fulfill(json(200, { allowed: true }));
       }
@@ -193,12 +212,16 @@ test.describe('binding and the durable lock (B6, B8, B16–B20)', () => {
     await expect(page.getByTestId('account-message')).toContainText('server couldn’t be reached');
     await expect(locked(page)).toBeVisible();
     expect(await storedAuth(page)).toEqual([]);
-    // B18: a pre-lock session put back, then a restart: still locked.
+    // B18: a pre-lock session put back, then a restart: still locked. F20: at startup the stale session is
+    // recognised as the one that was signed out, removed again, and ended on the (now reachable) server.
     await page.evaluate((s) => localStorage.setItem('sv2-auth', s!), oldSession);
     m.logout = 'ok';
+    const logouts = m.log.filter((l) => l === 'POST /auth/v1/logout').length;
     await page.reload();
     await expect(locked(page)).toBeVisible();
-    await expect(locked(page)).toContainText('server couldn’t be reached');
+    await expect(locked(page)).toContainText('Signed out on the server.');
+    expect(await storedAuth(page)).toEqual([]);
+    expect(m.log.filter((l) => l === 'POST /auth/v1/logout').length).toBe(logouts + 1);
   });
 
   test('offline sign-out locks at once; reconnecting does not unlock (B16)', async ({ page, context }) => {
@@ -230,6 +253,33 @@ test.describe('binding and the durable lock (B6, B8, B16–B20)', () => {
     await expect(locked(tab2)).toHaveCount(0);
     await page.bringToFront();
     await expect(locked(page)).toHaveCount(0);
+  });
+
+  test('F19/F20: a sign-in whose check is delayed while another tab switches account never unlocks with the other account', async ({ page, context }) => {
+    const m = await mockServer(context);
+    await signIn(page, A);
+    await linkProfile(page);
+    await signOutHere(page);
+    await expect(locked(page)).toBeVisible();
+    let release!: () => void;
+    m.hold = { userId: A.id, until: new Promise<void>((r) => (release = r)) };
+    m.statusFor.length = 0;
+    await signIn(page, A); // tab 1: A's authorization check is held by the server
+    await expect.poll(() => m.statusFor).toEqual([A.email]);
+    const tab2 = await context.newPage();
+    await signIn(tab2, B); // tab 2 switches this browser to B, completely
+    await expect(tab2).toHaveURL(/#\/settings$/);
+    release();
+    await expect(page.getByTestId('account-message')).toContainText('Another sign-in, sign-out or password reset happened');
+    // Tab 1's held check carried A's token; B's token was checked once, by tab 2's own sign-in. (Tab 2's startup
+    // check, made before it signed in, also carried A's token, as A was still stored then.)
+    expect(m.statusFor[0]).toBe(A.email);
+    expect(m.statusFor.filter((e) => e === B.email)).toHaveLength(1);
+    const who = await page.evaluate(() => (JSON.parse(localStorage.getItem('sv2-auth') ?? '{}') as { user?: { email?: string } }).user?.email);
+    expect(who).toBe(B.email); // tab 2's newer session was not removed
+    await page.goto('#/settings');
+    await expect(locked(page)).toBeVisible(); // A's profile stays locked
+    await expect(locked(page)).toContainText('Another account is signed in');
   });
 
   test('another account cannot open the linked profile; the bound account unlocks it (B3, B7, B20)', async ({ page, context }) => {

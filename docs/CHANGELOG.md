@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### M3b review corrections F19–F22 (independent review, 2026-12-13)
+- **Identity:** every authorization check, device registration, sign-out and password change now uses a client pinned to one exact session, never whatever session is stored when the request is sent.
+- **Ordering:** every deliberate operation raises an operation generation shared by all tabs. Unlocking, linking, recording "allowed" and confirming a reset commit only if nothing newer started and the same session is still stored, re-checked in the same registry transaction.
+- **Sessions:** a flow removes only its own session; an older sign-out or a failed sign-in no longer removes a newer session.
+- **Recovery:** the reset marker records which reset and which session; a new password is set only with that session; interrupted or replaced resets fail closed.
+- **Session loss:** a session the sign-in library drops by itself (a refresh rejected for good) locks that account's profiles; `update_required` is explicit and never locks or unlocks.
+- **Startup:** a sign-out interrupted by closing the browser is finished.
+- **Tests:** 27 concurrency tests (19 reproduced the findings before the fix), a watcher test and a two-tab browser test.
+- **Owner tests:** hosted D2, D3, D5 and iPhone P1–P5 to be repeated.
+
 ### M3b implementation (in progress, branch `feat/v1.2-m3b-auth`, AUTH-14)
 - **Hosted development project** set up and verified: migrations 1–6, permissions, configuration, Security Advisor review, and schema parity with CI (`M3B_HOSTED_LOG.md`).
 - **Migration 5** pins the search path on the three constant functions.

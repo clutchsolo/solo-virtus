@@ -1,6 +1,6 @@
 # Handoff
 
-_Last updated: 2026-12-11 by Claude Code. **M1** `64011cd`. **M2a** `68f2ffb`. **M2b** `eb9b233`. **M3a merged** `42745ec` (AUTH-13). **M3b plan** merged via PR #9 (`2fde3df`, AUTH-14). **M3b implementation in progress** on `feat/v1.2-m3b-auth` (draft PR #10): hosted development project set up and verified; authentication core, screens and automated tests done; **hosted tests D1–D5 and iPhone P1–P5 passed** (owner-reported). Ready for independent review. **Not merged; nothing deployed.**_
+_Last updated: 2026-12-13 by Claude Code. **M1** `64011cd`. **M2a** `68f2ffb`. **M2b** `eb9b233`. **M3a merged** `42745ec` (AUTH-13). **M3b plan** merged via PR #9 (`2fde3df`, AUTH-14). **M3b implementation in progress** on `feat/v1.2-m3b-auth` (draft PR #10): hosted development project set up and verified; authentication core, screens and automated tests done; hosted tests D1–D5 and iPhone P1–P5 passed (owner-reported) on `40a6ce3`. **Independent review (2026-12-13) withheld merge pending F19–F22: corrected** (`M3B_REVIEW_F19_F22.md`); **hosted D2, D3, D5 and iPhone P1–P5 to be repeated** on the corrected code. **Not merged; nothing deployed.**_
 ## Current state
 
 | Item | State |
@@ -62,10 +62,23 @@ _Last updated: 2026-12-11 by Claude Code. **M1** `64011cd`. **M2a** `68f2ffb`. *
 - **Fix found during D5 planning:** a failed reset link no longer signs out the current session.
 - **P2 finding:** hosted GoTrue refuses a local-network IP return address **[UNVERIFIED cause]**; worked around with a temporary Site URL.
 
+**Independent review F19–F22 (2026-12-13), corrected** (details, evidence and invariants in `M3B_REVIEW_F19_F22.md`):
+- **27 deterministic tests** (`app/src/auth/concurrency.test.ts`) were written first. **19 failed on the reviewed code**; the other 8 confirmed what was already prevented.
+- **Corrections:**
+  - a session-pinned client for every check, registration, sign-out and password change;
+  - operation generations (`authEpoch`) with guarded registry commits;
+  - flows remove only their own session;
+  - a recovery marker that records the reset's own session;
+  - the session-loss watcher;
+  - explicit `update_required`;
+  - an interrupted sign-out is finished at startup.
+- **Tests:** 327 unit, 75 browser (14 account, including a real two-tab test). Lint, typecheck, build, size (75.0 KB), privacy, audit 0 and key scans all pass.
+
 **Next:**
-1. PR #10 out of draft for **independent review** (ChatGPT + owner).
-2. **No merge without explicit authorization.** M3c is not started and not authorized.
-3. At the end of M3: pause or delete the development project.
+1. **Repeat hosted D2, D3, D5** on the development project (owner-assisted). The real sign-out, check, registration and password-change requests changed. D4 is not affected.
+2. **Repeat iPhone P1–P5** (phone helper again, PH-1/PH-2 in place).
+3. Then update the PR for the independent re-review. **No merge without explicit authorization**; M3c is not started and not authorized.
+4. At the end of M3: pause or delete the development project.
 
 ## M1: what exists (`app/`)
 

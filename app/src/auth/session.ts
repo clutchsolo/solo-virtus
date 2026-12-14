@@ -56,6 +56,21 @@ export function readStoredSession(storage: KV | null = defaultStorage()): Stored
   return { userId: id.userId, sessionId: id.sessionId, email: typeof o.user?.email === 'string' ? o.user.email : null };
 }
 
+/** The stored session's tokens with their identity, for requests that must use EXACTLY this session (F19).
+ *  Internal to the account flows: tokens are passed to a pinned client and never copied, shown or logged. */
+export type StoredTokens = StoredSession & { accessToken: string; refreshToken: string | null };
+export function readStoredTokens(storage: KV | null = defaultStorage()): StoredTokens | null {
+  const id = readStoredSession(storage);
+  if (!id || !id.sessionId) return null;
+  const o = JSON.parse(storage!.getItem(AUTH_STORAGE_KEY)!) as { access_token: string; refresh_token?: unknown };
+  return { ...id, accessToken: o.access_token, refreshToken: typeof o.refresh_token === 'string' ? o.refresh_token : null };
+}
+
+/** The same session: same account AND same session id (a session without an id never matches anything). */
+export function sameSession(a: { userId: string; sessionId: string | null } | null | undefined, b: { userId: string | null; sessionId: string | null } | null | undefined): boolean {
+  return !!a && !!b && a.sessionId !== null && a.userId === b.userId && a.sessionId === b.sessionId;
+}
+
 /** The SDK's per-request PKCE slots (several reset requests may be pending; auth-js 2.119). */
 const VERIFIER_SLOT = new RegExp(`^${AUTH_STORAGE_KEY}-(flows|flow-[0-9a-f]{32})-code-verifier$`);
 
@@ -67,6 +82,19 @@ export function clearStoredSession(storage: ClearableStorage | null = typeof loc
   if (!storage) return;
   const keys: string[] = AUTH_STORAGE_KEYS.filter((k) => includeVerifier || !k.endsWith('-code-verifier'));
   if (includeVerifier && storage.key && typeof storage.length === 'number') {
+    for (let i = 0; i < storage.length; i++) {
+      const k = storage.key(i);
+      if (k && VERIFIER_SLOT.test(k)) keys.push(k);
+    }
+  }
+  for (const k of keys) storage.removeItem(k);
+}
+
+/** Remove only the PKCE verifiers of pending reset requests (fixed key and per-request slots). */
+export function clearVerifiers(storage: ClearableStorage | null = typeof localStorage === 'undefined' ? null : localStorage) {
+  if (!storage) return;
+  const keys = [`${AUTH_STORAGE_KEY}-code-verifier`];
+  if (storage.key && typeof storage.length === 'number') {
     for (let i = 0; i < storage.length; i++) {
       const k = storage.key(i);
       if (k && VERIFIER_SLOT.test(k)) keys.push(k);

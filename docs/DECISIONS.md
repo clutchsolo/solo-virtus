@@ -461,6 +461,15 @@ ChatGPT reviewed `M3B_PLAN.md` from PR #9. The M3b architecture, development env
 - **Hosted GoTrue refuses a local-network IP return address** even when allow-listed **[UNVERIFIED cause]**. This matters for future phone tests of email links.
 - Results: `M3B_HOSTED_LOG.md` (D1–D5, P1–P5) and `HANDOFF.md`.
 
+### M3b independent review F19–F22 (ChatGPT, 2026-12-13; recorded by Claude Code; no new approvals)
+- **Outcome:** the M3b architecture was accepted. Merge approval was withheld pending:
+  - **F19:** identity consistency;
+  - **F20:** concurrent operations;
+  - **F21:** recovery isolation;
+  - **F22:** definitive session loss and `update_required`.
+- **Response:** `M3B_REVIEW_F19_F22.md` covers reproduction (19 of 27 new tests failed on `40a6ce3`), corrections, invariants and limitations.
+- **Required next:** hosted D2, D3, D5 and iPhone P1–P5 repeated on the corrected code, then independent re-review and explicit owner authorization. No merge, no M3c.
+
 ## Open clarifications
 
 | ID | Question | Status |
