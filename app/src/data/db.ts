@@ -5,7 +5,7 @@ import { Dexie, type EntityTable, type Table } from 'dexie';
 // from the previous version. Every version records its number in meta 'schema', so an older app can
 // recognise a newer database and stop (A23) instead of reading or writing it.
 
-export const DB_VERSION = 2;
+export const DB_VERSION = 3;
 
 /** Columns every synchronizable row carries (DATABASE_SCHEMA §2). */
 export type BaseRow = {
@@ -189,6 +189,8 @@ export type OutboxRow = {
   revision: number;
   payload: unknown;
   created_at: string;
+  /** M3c: set by whole-record overwrites (restore Replace, restore undo) so sync sends a `replace`, not an `update`. */
+  intent?: 'replace';
 };
 export type RevisionRow = { id: string; table: EntityTableName; row_id: string; revision: number; row: unknown; reason: string; recorded_at: string };
 
@@ -226,6 +228,83 @@ export const SCHEMA_V2_ADDITIONS = {
 } as const;
 export const SCHEMA_V2 = { ...SCHEMA_V1, ...SCHEMA_V2_ADDITIONS } as const;
 
+/** Schema v3 (M3c-1, M3C_PLAN §3): synchronization stores only. Entity stores, the outbox and their indexes are unchanged.
+ *  All of them are device-specific: never exported as rows, never restored (A44). */
+export const SCHEMA_V3_ADDITIONS = {
+  sync_state: 'key',
+  server_meta: '[table+row_id]',
+  sync_inflight: 'op_id, [table+row_id], order',
+  sync_snapshot: '[init_id+table+row_id]', // M3c-2 (A40); created now so the schema changes once
+  sync_conflicts: 'id, [table+row_id], status',
+  sync_deferred: '[table+row_id], reason',
+  sync_failed: 'op_id, [table+row_id]',
+} as const;
+export const SCHEMA_V3 = { ...SCHEMA_V2, ...SCHEMA_V3_ADDITIONS } as const;
+export const SYNC_TABLES = Object.keys(SCHEMA_V3_ADDITIONS) as (keyof typeof SCHEMA_V3_ADDITIONS)[];
+
+/** Server knowledge of one record (A41, AUTH-17 §3):
+ *  - `known`: highest server revision this device has heard of. Never decreases. Never used as a compare-and-set base.
+ *  - `base`: the server revision the local copy (before any pending local edits) is based on. Pending edits are sent
+ *    against THIS revision, so a newer concurrent server edit is detected as a conflict instead of being overwritten.
+ *  - `applied` / `applied_sha256`: the latest server revision whose content is applied locally, and its content hash.
+ *    An acknowledgement of a merged write (`update`/`delete`) never advances it, so the pull still applies the merge.
+ *  - `base_deleted`: whether the server copy at `base` is a tombstone. `server_profile_id`: the record's profile_id
+ *    on the server (provenance; kept as first written, so updates never try to change it). */
+export type ServerMetaRow = {
+  table: EntityTableName;
+  row_id: string;
+  known: number;
+  base: number;
+  base_deleted: boolean;
+  applied: number;
+  applied_sha256: string | null;
+  server_profile_id: string;
+};
+export type SyncOp = 'insert' | 'update' | 'delete' | 'undelete' | 'replace';
+/** An immutable push envelope (A27): resent byte-identical until settled. */
+export type InflightRow = {
+  op_id: string;
+  table: EntityTableName;
+  row_id: string;
+  op: SyncOp;
+  base_revision: number | null;
+  payload: Record<string, unknown>;
+  payload_hash: string;
+  local_revision: number;
+  covers_seq: number;
+  order: number;
+  profile_id: string;
+  user_id: string;
+  sync_gen: number;
+  created_at: string;
+};
+export type ServerRow = { revision: number; deleted: boolean; data: Record<string, unknown> };
+export type SyncConflictRow = {
+  id: string;
+  table: EntityTableName;
+  row_id: string;
+  reason: string;
+  envelope: InflightRow | null; // null for conflicts detected on pull (protected deletes)
+  server: ServerRow | null;
+  local_at_conflict: unknown;
+  status: 'open' | 'resolved' | 'superseded';
+  resolution: string | null;
+  created_at: string;
+  resolved_at: string | null;
+};
+export type SyncDeferredRow = {
+  table: EntityTableName;
+  row_id: string;
+  revision: number;
+  deleted: boolean;
+  data: Record<string, unknown>;
+  reason: 'pending_local' | 'parent_missing' | 'parent_deleted' | 'has_live_children' | 'duplicate_key';
+  first_seen_round: number;
+  updated_at: string;
+};
+export type SyncFailedRow = { op_id: string; table: EntityTableName; row_id: string; envelope: InflightRow; reason: string; created_at: string };
+export type SyncStateRow = { key: string; value: unknown };
+
 export class SvDb extends Dexie {
   meta!: Table<MetaRow, string>;
   outbox!: Table<OutboxRow, number>;
@@ -252,6 +331,13 @@ export class SvDb extends Dexie {
   import_conflicts!: EntityTable<ConflictRow, 'id'>;
   restore_snapshots!: EntityTable<RestoreSnapshotRow, 'id'>;
   blob_chunks!: EntityTable<BlobChunkRow, 'id'>;
+  sync_state!: Table<SyncStateRow, string>;
+  server_meta!: Table<ServerMetaRow, [string, string]>;
+  sync_inflight!: EntityTable<InflightRow, 'op_id'>;
+  sync_snapshot!: Table<Record<string, unknown>, [string, string, string]>;
+  sync_conflicts!: EntityTable<SyncConflictRow, 'id'>;
+  sync_deferred!: Table<SyncDeferredRow, [string, string]>;
+  sync_failed!: EntityTable<SyncFailedRow, 'op_id'>;
 
   constructor(name: string) {
     super(name);
@@ -261,6 +347,12 @@ export class SvDb extends Dexie {
       .stores(SCHEMA_V2_ADDITIONS)
       .upgrade(async (tx) => {
         await tx.table('meta').put({ key: 'schema', value: 2 });
+      });
+    // v3 (M3c-1): additive synchronization stores; nothing existing changes.
+    this.version(3)
+      .stores(SCHEMA_V3_ADDITIONS)
+      .upgrade(async (tx) => {
+        await tx.table('meta').put({ key: 'schema', value: 3 });
       });
     this.on('populate', (tx) => {
       void tx.table('meta').add({ key: 'schema', value: DB_VERSION });

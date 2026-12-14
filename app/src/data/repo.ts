@@ -131,9 +131,10 @@ export class InternalOps {
     await this.repo.db.meta.put({ key: 'change_counter', value: n + 1 });
   }
 
-  async enqueue(table: EntityTableName, row: BaseRow, op: 'upsert' | 'delete', baseRevision: number | null): Promise<void> {
+  async enqueue(table: EntityTableName, row: BaseRow, op: 'upsert' | 'delete', baseRevision: number | null, intent?: 'replace'): Promise<void> {
     this.step('outbox');
     await this.repo.db.outbox.add({
+      ...(intent ? { intent } : {}),
       op_id: newId(),
       profile_id: this.repo.profileId,
       table,
@@ -236,7 +237,7 @@ export class InternalOps {
     const next = { id, profile_id, owner_id, created_at, schema_version, source, source_ref, ...fields, deleted_at: deletedAt, revision: current.revision + 1, updated_at: this.now() } as unknown as T;
     this.step('row');
     await this.repo.db.table(table).put(next);
-    await this.enqueue(table, next, deletedAt ? 'delete' : 'upsert', current.revision);
+    await this.enqueue(table, next, deletedAt ? 'delete' : 'upsert', current.revision, 'replace');
     return next;
   }
 
@@ -253,6 +254,23 @@ export class InternalOps {
     await this.repo.db.table(table).add(row);
     await this.enqueue(table, row, 'delete', null);
     return row;
+  }
+
+  /**
+   * Apply a record received from the server (M3c sync only): the prior version goes to record_revisions, the local
+   * revision increases, the change counter rises (so open previews become stale) and NO outbox entry is written.
+   * The caller has already checked parents, children and unique keys and holds the sync commit guard.
+   */
+  async applyRemote(table: EntityTableName, content: Record<string, unknown>, reason: string): Promise<BaseRow> {
+    const id = content.id as string;
+    const current = (await this.repo.db.table(table).get(id)) as BaseRow | undefined;
+    if (current && current.profile_id !== this.repo.profileId) throw new ProfileMismatchError(table, this.repo.profileId);
+    if (current) await this.history(table, current, reason);
+    const next = { ...content, id, profile_id: this.repo.profileId, owner_id: null, revision: (current?.revision ?? 0) + 1 } as BaseRow;
+    this.step('row');
+    await this.repo.db.table(table).put(next);
+    await this.bump();
+    return next;
   }
 
   /** Live rows (in any table) whose parent reference points at `table`/`id`. Uses indexes where they exist. */
