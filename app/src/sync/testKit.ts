@@ -1,5 +1,5 @@
 import type { BaseRow, EntityTableName, SvDb } from '../data/db';
-import { newId } from '../data/ids';
+import { newId, programId } from '../data/ids';
 import type { Repository } from '../data/repo';
 import { freshProfileDb, seed } from '../data/testSupport';
 import { contentOf } from './content';
@@ -49,8 +49,8 @@ export async function restart(d: Device, fake: FakeSyncServer, opts: Partial<Eng
 
 const entry = (text: string, value: number | null, unit: string | null = null) => ({ text, value, unit });
 export const rows = {
-  program: (key: string) => ({ key, name: `Program ${key}` }),
-  exercise: (program_id: string, key: string) => ({ program_id, key, name: `Exercise ${key}` }),
+  /** Program ids derive from the key, as the app's import does and the server requires. */
+  program: (key: string) => ({ id: programId(key), key, name: `Program ${key}` }),
   session: (local_date = '2030-01-02') => ({ local_date, status: 'completed', program_version_id: null, prescription_snapshot: null }),
   sessionExercise: (session_id: string) => ({ session_id, order: 1, legacy_name: 'Squat', exercise_id: null, related_exercise_id: null, mapping: null }),
   set: (session_exercise_id: string, set_number = 1) => ({ session_exercise_id, set_number, kind: 'working', side: 'both', load: entry('100', 100, 'lb'), reps: entry('5', 5), rir: null, done: false, legacy: false }),

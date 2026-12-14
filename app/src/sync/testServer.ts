@@ -1,6 +1,7 @@
 import { ROW_SCHEMAS } from '../data/backupSchemas';
 import { ENTITY_TABLES, type EntityTableName } from '../data/db';
 import { PARENTS } from '../data/repo';
+import { programId } from '../data/ids';
 import { envelopeHash } from './content';
 import { SyncRpcError, type ApplyResult, type PulledRow, type PullPage, type SyncServer, type WireOp } from './transport';
 
@@ -155,6 +156,8 @@ export class FakeSyncServer {
     const write = (data: Record<string, unknown>, deleted: boolean): ApplyResult => {
       // The server validates the FINAL record with schemas generated from these client schemas (serverSchemas test).
       if (this.validate && !ROW_SCHEMAS[e.table].safeParse(data).success) return r('rejected', 'invalid');
+      // Like the real server's semantic checks: a program's id must derive from its key.
+      if (this.validate && e.table === 'programs' && data.id !== programId(String(data.key))) return r('rejected', 'invalid');
       const clash = this.checkWrite(a, e.table, e.row_id, data, deleted);
       if (clash) return r('conflict', clash);
       const revision = (cur?.revision ?? 0) + 1;
