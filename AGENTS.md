@@ -34,7 +34,7 @@ Release plan, from `docs/ROADMAP.md`:
 | External services, verification status | `docs/INTEGRATIONS.md` |
 | Requirement → release → tests | `docs/ACCEPTANCE_CRITERIA.md` |
 | Releases and milestones | `docs/ROADMAP.md` |
-| Current milestone proposal | `docs/M3B_PLAN.md` (M3b, authorized with A35–A39, AUTH-14; M3 design in `docs/M3_PROPOSAL.md`) |
+| Current milestone proposal | `docs/M3C_PLAN.md` (M3c synchronization, proposal awaiting review, AUTH-15). M3b: `docs/M3B_PLAN.md` (merged `4078e0c`; review response `docs/M3B_REVIEW_F19_F22.md`). M3 design: `docs/M3_PROPOSAL.md` |
 | M1 accessibility review (manual axe outcomes, limitations) | `docs/M1_ACCESSIBILITY_REVIEW.md` |
 | What changed | `docs/CHANGELOG.md` |
 | Current status for the next session | `docs/HANDOFF.md` |

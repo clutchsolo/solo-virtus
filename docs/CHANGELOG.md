@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### M3b merged; M3c proposal (AUTH-15, 2026-12-13/14)
+- **M3b merged:** PR #10 at reviewed head `59a2a7c` → `4078e0c`, with an identical tree. V1.1 is unchanged.
+- **iPhone P1–P5:** passed on `40a6ce3`; the physical retest of the corrected build is deferred to M3d.
+- **`M3C_PLAN.md` (new):** the synchronization proposal for independent review. It covers:
+  - approved initial upload;
+  - immutable envelopes; idempotent retries; conflicts;
+  - the watermark pull with dependency deferral;
+  - tombstones; resumable sync;
+  - the sync context and commit guards that carry the F19–F22 invariants into sync;
+  - offline behaviour, status, backups, budgets;
+  - acceptance C1–C40; owner decisions O-C1…O-C7.
+
 ### M3b review corrections F19–F22 (independent review, 2026-12-13)
 - **Identity:** every authorization check, device registration, sign-out and password change now uses a client pinned to one exact session, never whatever session is stored when the request is sent.
 - **Ordering:** every deliberate operation raises an operation generation shared by all tabs. Unlocking, linking, recording "allowed" and confirming a reset commit only if nothing newer started and the same session is still stored, re-checked in the same registry transaction.
