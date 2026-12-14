@@ -82,7 +82,18 @@ The figures come from the CI database job (`test-results/m3c1-resources.json`, p
 
 Profile A upload and download, durations and server-storage growth are **M3c-2** (C28, C49).
 
-See the PR description for the values of the reviewed head.
+CI run 49217356070 (disposable local Supabase stack, not the hosted project):
+
+| Measurement | Value |
+|---|---|
+| Empty poll (nothing to sync) | 2 requests, 322 B sent, 401 B received |
+| Empty polls per day (every 5 min while open, 288) | ≈ 208 KB/day ≈ 6.2 MB/month if open all day (≈ 0.1 % of 5 GB egress) |
+| One synthetic training day up (36 records) | 3 requests, 27.0 KB sent, 27.8 KB received, 72 ms |
+| Same day down on a second device | 2 requests, 0.3 KB sent, 21.8 KB received, 15 ms |
+| Local sync bookkeeping after that day | `server_meta` ≈ 11.6 K characters (≈ 320 per record); other sync stores empty |
+| Server idempotency log after 36 operations | 36 rows; relation 270 KB (mostly fixed page/index overhead) |
+| Whole disposable database after all server tests | 13.1 MB (500 MB quota) |
+| C22, 2 devices × 25 faulty rounds, 160 records | 510 requests, 350 KB sent, 549 KB received, 4.4 s, 54 injected aborts, 1 conflict resolved |
 
 ## 4. Changes to existing behaviour (for review)
 
